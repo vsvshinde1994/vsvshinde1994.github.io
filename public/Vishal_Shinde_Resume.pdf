@@ -1,0 +1,107 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R /F2 6 0 R >> >> >>
+endobj
+4 0 obj
+<< /Length 7519 >>
+stream
+0.06 0.09 0.16 rg BT /F2 20 Tf 48 752 Td (VISHAL SHINDE) Tj ET
+0.28 0.33 0.41 rg BT /F1 11 Tf 48 735 Td (Sr. Staff Software Development Engineer  |  React, TypeScript, Design Systems & GenAI Workflows) Tj ET
+0.01 0.52 0.78 rg BT /F1 9 Tf 48 721 Td (Pune, India  |  vsvshinde15@gmail.com  |  +91 9518516315  |  linkedin.com/in/vishal-shinde15  |  github.com/vsvshinde1994) Tj ET
+0.06 0.09 0.16 RG 1.0 w 48 711 m 564 711 l S
+0.01 0.52 0.78 rg BT /F2 9.5 Tf 48 693 Td (SUMMARY) Tj ET
+0.82 0.85 0.89 RG 0.6 w 48 688 m 564 688 l S
+0.20 0.25 0.33 rg BT /F1 8.6 Tf 48 676 Td (Accomplished Sr. Staff Software Development Engineer at Zscaler with 10+ years of experience specializing) Tj ET
+0.20 0.25 0.33 rg BT /F1 8.6 Tf 48 664.5 Td (in React.js, TypeScript, Design Systems, and secure API integrations. Proven track record in optimizing) Tj ET
+0.20 0.25 0.33 rg BT /F1 8.6 Tf 48 653.0 Td (frontend performance, scaling enterprise cloud security interfaces, and leveraging AI-assisted engineering) Tj ET
+0.20 0.25 0.33 rg BT /F1 8.6 Tf 48 641.5 Td (workflows \(Cursor, Claude Code\) to accelerate delivery.) Tj ET
+0.01 0.52 0.78 rg BT /F2 9.5 Tf 48 612.0 Td (SKILLS) Tj ET
+0.82 0.85 0.89 RG 0.6 w 48 607.0 m 564 607.0 l S
+0.20 0.25 0.33 rg BT /F1 8.6 Tf 48 595.0 Td (Frontend Core: React.js, Next.js, TypeScript, Redux, JavaScript \(ESNext\), SCSS/SASS, Semantic HTML5) Tj ET
+0.20 0.25 0.33 rg BT /F1 8.6 Tf 48 583.5 Td (Architecture & Systems: Design Systems \(Nimbus Core\), Design Tokens, Query Builder Architecture, Node.js) Tj ET
+0.20 0.25 0.33 rg BT /F1 8.6 Tf 48 572.0 Td (BFF, JWT Auth, i18n) Tj ET
+0.20 0.25 0.33 rg BT /F1 8.6 Tf 48 560.5 Td (AI / Full-Stack: GenAI & RAG Evaluation, Cursor, Claude Code, Node.js, RESTful APIs) Tj ET
+0.20 0.25 0.33 rg BT /F1 8.6 Tf 48 549.0 Td (Tooling & Quality: Webpack, Playwright, Storybook, Sentry, ESLint, NPM, Bitbucket \(CI/CD\), JIRA) Tj ET
+0.01 0.52 0.78 rg BT /F2 9.5 Tf 48 519.5 Td (EXPERIENCE) Tj ET
+0.82 0.85 0.89 RG 0.6 w 48 514.5 m 564 514.5 l S
+0.06 0.09 0.16 rg BT /F2 9.6 Tf 48 502.5 Td (Sr. Staff Software Development Engineer  |  Zscaler) Tj ET
+0.39 0.45 0.55 rg BT /F1 8.5 Tf 415 502.5 Td (06/2021 - Present  |  Pune) Tj ET
+0.28 0.33 0.41 rg BT /F1 8.5 Tf 52 490.5 Td (-) Tj ET
+0.20 0.25 0.33 rg BT /F1 8.5 Tf 62 490.5 Td (Built reusable UI components, file upload, localization \(i18n\), responsive design tokens, and migrated) Tj ET
+0.20 0.25 0.33 rg BT /F1 8.5 Tf 62 479.3 Td (components to Nimbus Core \(Component Library\).) Tj ET
+0.28 0.33 0.41 rg BT /F1 8.5 Tf 52 468.1 Td (-) Tj ET
+0.20 0.25 0.33 rg BT /F1 8.5 Tf 62 468.1 Td (Developed and maintained core modules: User Management, Asset Inventory, JWT-based Authentication, and) Tj ET
+0.20 0.25 0.33 rg BT /F1 8.5 Tf 62 456.90000000000003 Td (context-aware Session Management.) Tj ET
+0.28 0.33 0.41 rg BT /F1 8.5 Tf 52 445.70000000000005 Td (-) Tj ET
+0.20 0.25 0.33 rg BT /F1 8.5 Tf 62 445.70000000000005 Td (Designed and built reusable Design System components, improving UI consistency, maintainability, and) Tj ET
+0.20 0.25 0.33 rg BT /F1 8.5 Tf 62 434.50000000000006 Td (cross-team development efficiency.) Tj ET
+0.28 0.33 0.41 rg BT /F1 8.5 Tf 52 423.30000000000007 Td (-) Tj ET
+0.20 0.25 0.33 rg BT /F1 8.5 Tf 62 423.30000000000007 Td (Developed features for Data Security Posture Management \(DSPM\) Policy and Investigation modules.) Tj ET
+0.28 0.33 0.41 rg BT /F1 8.5 Tf 52 412.1000000000001 Td (-) Tj ET
+0.20 0.25 0.33 rg BT /F1 8.5 Tf 62 412.1000000000001 Td (Designed and implemented a scalable Investigation Query Builder Wrapper supporting complex predicates,) Tj ET
+0.20 0.25 0.33 rg BT /F1 8.5 Tf 62 400.9000000000001 Td (resources, and schema validations.) Tj ET
+0.28 0.33 0.41 rg BT /F1 8.5 Tf 52 389.7000000000001 Td (-) Tj ET
+0.20 0.25 0.33 rg BT /F1 8.5 Tf 62 389.7000000000001 Td (Implemented Sentry error monitoring and optimized application bundle/runtime performance using) Tj ET
+0.20 0.25 0.33 rg BT /F1 8.5 Tf 62 378.5000000000001 Td (Webpack.) Tj ET
+0.06 0.09 0.16 rg BT /F2 9.6 Tf 48 361.3000000000001 Td (Software Developer  |  CodeAstu Technologies) Tj ET
+0.39 0.45 0.55 rg BT /F1 8.5 Tf 415 361.3000000000001 Td (09/2019 - 06/2021  |  Pune) Tj ET
+0.28 0.33 0.41 rg BT /F1 8.5 Tf 52 349.3000000000001 Td (-) Tj ET
+0.20 0.25 0.33 rg BT /F1 8.5 Tf 62 349.3000000000001 Td (Spearheaded multiple modules from the ground up: Drug Basket, Prescription, User Account, and Signup /) Tj ET
+0.20 0.25 0.33 rg BT /F1 8.5 Tf 62 338.10000000000014 Td (Login.) Tj ET
+0.28 0.33 0.41 rg BT /F1 8.5 Tf 52 326.90000000000015 Td (-) Tj ET
+0.20 0.25 0.33 rg BT /F1 8.5 Tf 62 326.90000000000015 Td (Implemented a Node.js BFF to secure upstream API calls and improve client-perceived API response) Tj ET
+0.20 0.25 0.33 rg BT /F1 8.5 Tf 62 315.70000000000016 Td (times.) Tj ET
+0.28 0.33 0.41 rg BT /F1 8.5 Tf 52 304.50000000000017 Td (-) Tj ET
+0.20 0.25 0.33 rg BT /F1 8.5 Tf 62 304.50000000000017 Td (Collaborated with cross-functional teams to integrate RESTful APIs and ensure responsive UI across) Tj ET
+0.20 0.25 0.33 rg BT /F1 8.5 Tf 62 293.3000000000002 Td (devices.) Tj ET
+0.06 0.09 0.16 rg BT /F2 9.6 Tf 48 276.1000000000002 Td (Software Developer  |  MangoApps) Tj ET
+0.39 0.45 0.55 rg BT /F1 8.5 Tf 415 276.1000000000002 Td (03/2018 - 08/2019  |  Pune) Tj ET
+0.28 0.33 0.41 rg BT /F1 8.5 Tf 52 264.1000000000002 Td (-) Tj ET
+0.20 0.25 0.33 rg BT /F1 8.5 Tf 62 264.1000000000002 Td (Worked on core collaboration modules including Advanced Search, Embed Post, and Template modules.) Tj ET
+0.28 0.33 0.41 rg BT /F1 8.5 Tf 52 252.9000000000002 Td (-) Tj ET
+0.20 0.25 0.33 rg BT /F1 8.5 Tf 62 252.9000000000002 Td (Developed reusable, easy-to-integrate search and filter functionality from scratch.) Tj ET
+0.28 0.33 0.41 rg BT /F1 8.5 Tf 52 241.70000000000022 Td (-) Tj ET
+0.20 0.25 0.33 rg BT /F1 8.5 Tf 62 241.70000000000022 Td (Reduced application bundle size by optimizing JavaScript code and extracting reusable components;) Tj ET
+0.20 0.25 0.33 rg BT /F1 8.5 Tf 62 230.50000000000023 Td (maintained quality via unit tests and code reviews.) Tj ET
+0.06 0.09 0.16 rg BT /F2 9.6 Tf 48 213.30000000000024 Td (Front-end Engineer  |  Webonise Lab) Tj ET
+0.39 0.45 0.55 rg BT /F1 8.5 Tf 415 213.30000000000024 Td (08/2016 - 03/2018  |  Pune) Tj ET
+0.28 0.33 0.41 rg BT /F1 8.5 Tf 52 201.30000000000024 Td (-) Tj ET
+0.20 0.25 0.33 rg BT /F1 8.5 Tf 62 201.30000000000024 Td (Developed a responsive, cross-browser website for a major international brokerage and aircraft) Tj ET
+0.20 0.25 0.33 rg BT /F1 8.5 Tf 62 190.10000000000025 Td (consulting firm.) Tj ET
+0.28 0.33 0.41 rg BT /F1 8.5 Tf 52 178.90000000000026 Td (-) Tj ET
+0.20 0.25 0.33 rg BT /F1 8.5 Tf 62 178.90000000000026 Td (Built a responsive Aircraft Search and Filter module using React, improving search efficiency and UX.) Tj ET
+0.28 0.33 0.41 rg BT /F1 8.5 Tf 52 167.70000000000027 Td (-) Tj ET
+0.20 0.25 0.33 rg BT /F1 8.5 Tf 62 167.70000000000027 Td (Optimized front-end assets and collaborated with designers to deliver pixel-accurate, accessible user) Tj ET
+0.20 0.25 0.33 rg BT /F1 8.5 Tf 62 156.50000000000028 Td (interfaces.) Tj ET
+0.01 0.52 0.78 rg BT /F2 9.5 Tf 48 127.3000000000003 Td (EDUCATION) Tj ET
+0.82 0.85 0.89 RG 0.6 w 48 122.3000000000003 m 564 122.3000000000003 l S
+0.06 0.09 0.16 rg BT /F2 9.5 Tf 48 110.3000000000003 Td (B.E. \(Information Technology\)) Tj ET
+0.28 0.33 0.41 rg BT /F1 8.8 Tf 190 110.3000000000003 Td (Pune Institute of Computer Technology \(PICT\)  |  2012 - 2016  |  Pune, India) Tj ET
+endstream
+endobj
+5 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+6 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>
+endobj
+xref
+0 7
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000115 00000 n 
+0000000251 00000 n 
+0000007822 00000 n 
+0000007892 00000 n 
+trailer
+<< /Size 7 /Root 1 0 R >>
+startxref
+7967
+%%EOF
