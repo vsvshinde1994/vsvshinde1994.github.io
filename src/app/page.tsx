@@ -7,7 +7,7 @@ import { SkillsMatrix } from "@/components/SkillsMatrix";
 
 export default function HomePage() {
   return (
-    <div className="min-h-screen bg-[var(--bg)] text-[var(--fg)]">
+    <div className="ambient-canvas min-h-screen bg-[var(--bg)] text-[var(--fg)]">
       <a
         href="#main-content"
         className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-md focus:bg-[var(--cta-bg)] focus:px-3 focus:py-2 focus:text-sm focus:font-medium focus:text-[var(--cta-fg)]"
