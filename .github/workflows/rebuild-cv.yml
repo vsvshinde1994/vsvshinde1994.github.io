@@ -51,7 +51,7 @@ jobs:
               path: "public/Vishal_Shinde_Resume.pdf",
               format: "A4",
               printBackground: true,
-              margin: { top: "12mm", right: "12mm", bottom: "12mm", left: "12mm" },
+              margin: { top: "0mm", right: "0mm", bottom: "0mm", left: "0mm" },
             });
             await browser.close();
           '
