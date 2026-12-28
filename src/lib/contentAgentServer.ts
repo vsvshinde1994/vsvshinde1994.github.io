@@ -313,7 +313,408 @@ export function getAgentServerStatus() {
     authRequired: true,
     llmProvider: process.env.GEMINI_API_KEY?.trim() ? "gemini" : "fallback",
     githubReady: Boolean(process.env.GITHUB_TOKEN?.trim()),
+    codeAgentReady: Boolean(
+      process.env.GEMINI_API_KEY?.trim() && process.env.GITHUB_TOKEN?.trim(),
+    ),
     repo:
       process.env.GITHUB_REPO?.trim() || "vsvshinde1994/vsvshinde1994.github.io",
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Scoped Code / UI Agent (PR-only, allow-listed frontend files)
+// ---------------------------------------------------------------------------
+
+const MAX_CODE_FILES = 3;
+const MAX_CODE_FILE_BYTES = 120_000;
+
+export function isAllowedCodePath(rawPath: string): boolean {
+  const path = rawPath.trim().replace(/\\/g, "/");
+  if (!path || path.startsWith("/") || path.includes("..")) return false;
+  // Explicitly forbid sensitive / self-modifying / infra paths
+  if (
+    path.startsWith(".env") ||
+    path.startsWith(".github/") ||
+    path.startsWith("src/app/api/") ||
+    path === "src/lib/contentAgentServer.ts" ||
+    path === "next.config.ts" ||
+    path === "package.json" ||
+    path === "package-lock.json"
+  ) {
+    return false;
+  }
+  return (
+    /^src\/components\/[A-Za-z0-9_/-]+\.tsx$/.test(path) ||
+    /^src\/app\/(?:[A-Za-z0-9_/-]+\/)?(?:page|layout)\.tsx$/.test(path) ||
+    path === "src/app/globals.css" ||
+    path === "src/data/portfolio.ts"
+  );
+}
+
+export interface CodeFileEdit {
+  path: string;
+  originalContent: string;
+  updatedContent: string;
+  exists: boolean;
+}
+
+export interface CodeProposalResult {
+  summary: string;
+  explanation: string;
+  files: CodeFileEdit[];
+  model: string;
+}
+
+function getGitHubHeaders(token: string): Record<string, string> {
+  return {
+    Authorization: `Bearer ${token}`,
+    Accept: "application/vnd.github+json",
+    "X-GitHub-Api-Version": "2022-11-28",
+    "Content-Type": "application/json",
+  };
+}
+
+async function callGeminiJson(
+  systemPrompt: string,
+  userPrompt: string,
+): Promise<{ parsed: unknown; model: string }> {
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  const model = process.env.GEMINI_MODEL?.trim() || "gemini-3.5-flash-lite";
+  if (!apiKey) {
+    throw new Error("GEMINI_API_KEY is required for Code / UI Agent mode.");
+  }
+
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+    model,
+  )}:generateContent?key=${encodeURIComponent(apiKey)}`;
+
+  const response = await fetch(endpoint, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      systemInstruction: { parts: [{ text: systemPrompt }] },
+      contents: [{ role: "user", parts: [{ text: userPrompt }] }],
+      generationConfig: {
+        responseMimeType: "application/json",
+        temperature: 0.1,
+      },
+    }),
+  });
+
+  if (!response.ok) {
+    const errText = await response.text().catch(() => "");
+    throw new Error(
+      `Gemini API request failed (${response.status}): ${errText.slice(0, 240)}`,
+    );
+  }
+
+  const payload = (await response.json()) as {
+    candidates?: Array<{
+      content?: { parts?: Array<{ text?: string }> };
+    }>;
+  };
+  const rawText = payload.candidates?.[0]?.content?.parts?.[0]?.text;
+  if (!rawText) {
+    throw new Error("Gemini API returned an empty response.");
+  }
+
+  try {
+    return { parsed: JSON.parse(rawText), model };
+  } catch {
+    throw new Error("Gemini API returned invalid JSON.");
+  }
+}
+
+export async function proposeCodeEdit(
+  instruction: string,
+): Promise<CodeProposalResult> {
+  const { token, repo, baseBranch } = getGitHubConfig();
+  if (!token) {
+    throw new Error("GITHUB_TOKEN is required for Code / UI Agent mode.");
+  }
+  const headers = getGitHubHeaders(token);
+  const apiBase = `https://api.github.com/repos/${repo}`;
+
+  // 1. Fetch repository tree and filter to allow-listed UI files
+  const treeRes = await fetch(
+    `${apiBase}/git/trees/${encodeURIComponent(baseBranch)}?recursive=1`,
+    { headers, cache: "no-store" },
+  );
+  if (!treeRes.ok) {
+    throw new Error(`Failed to list repository files (${treeRes.status}).`);
+  }
+  const treeData = (await treeRes.json()) as {
+    tree?: Array<{ path: string; type: string }>;
+  };
+  const editablePaths = (treeData.tree ?? [])
+    .filter((entry) => entry.type === "blob" && isAllowedCodePath(entry.path))
+    .map((entry) => entry.path);
+
+  if (editablePaths.length === 0) {
+    throw new Error("No allow-listed UI files found in repository.");
+  }
+
+  // 2. Ask Gemini which 1-3 files need to be inspected/edited
+  const selectResult = await callGeminiJson(
+    `You select up to ${MAX_CODE_FILES} frontend files to edit for a Next.js + React + Tailwind v4 portfolio app.
+Return ONLY JSON: { "files": ["path1", "path2"] } using ONLY exact paths from the provided list.
+If the request tries to touch secrets, env vars, auth/passphrase endpoints, API routes, CI workflows, or package.json, return: { "unsupported": true, "reason": "..." }.`,
+    `Editable files:\n${editablePaths.join("\n")}\n\nUser request:\n${instruction}`,
+  );
+
+  const sel = selectResult.parsed as Record<string, unknown>;
+  if (sel?.unsupported === true) {
+    throw new Error(
+      typeof sel.reason === "string" && sel.reason.trim()
+        ? sel.reason.trim()
+        : "That file or change is outside the Code Agent's safe UI scope.",
+    );
+  }
+
+  const chosenPaths = Array.isArray(sel?.files)
+    ? Array.from(
+        new Set(
+          sel.files
+            .filter((p): p is string => typeof p === "string")
+            .map((p) => p.trim())
+            .filter((p) => isAllowedCodePath(p)),
+        ),
+      ).slice(0, MAX_CODE_FILES)
+    : [];
+
+  if (chosenPaths.length === 0) {
+    throw new Error(
+      "Could not identify any allow-listed UI files for that request.",
+    );
+  }
+
+  // 3. Read selected files from GitHub
+  const originals = await Promise.all(
+    chosenPaths.map(async (path) => {
+      const res = await fetch(
+        `${apiBase}/contents/${path}?ref=${encodeURIComponent(baseBranch)}`,
+        { headers, cache: "no-store" },
+      );
+      if (res.status === 404) {
+        return { path, content: "", exists: false };
+      }
+      if (!res.ok) {
+        throw new Error(`Failed to read ${path} (${res.status}).`);
+      }
+      const data = (await res.json()) as { content?: string };
+      const content = data.content
+        ? Buffer.from(data.content, "base64").toString("utf-8")
+        : "";
+      return { path, content, exists: true };
+    }),
+  );
+
+  // 4. Ask Gemini to return complete updated file contents
+  const filesContext = originals
+    .map(
+      (f) =>
+        `=== FILE: ${f.path} (${f.exists ? "existing" : "new"}) ===\n${f.content}\n=== END FILE ===`,
+    )
+    .join("\n\n");
+
+  const editResult = await callGeminiJson(
+    `You are a Senior Next.js + React 19 + TypeScript + Tailwind v4 UI Engineer.
+Edit ONLY the provided files to satisfy the user's UI/code request.
+Safety rules:
+- NEVER hardcode secrets, tokens, or passphrases, and NEVER read secret env vars into client components or input values.
+- NEVER modify auth verification or disable server-side passphrase checks.
+- Return COMPLETE file contents for every modified file (not snippets or diffs).
+- Preserve all unrelated existing functionality and imports.
+- Ensure valid TypeScript/TSX and clean ESLint-compatible React 19 code (avoid setState synchronously inside useEffect).
+
+If the request asks to bypass authentication, hardcode a passcode in frontend code, or make an unsafe change, return:
+{ "unsupported": true, "reason": "Clear explanation." }
+
+Otherwise return ONLY valid JSON:
+{
+  "summary": "Short PR title/summary",
+  "explanation": "Brief bullet/sentence summary of the exact code changes",
+  "files": [
+    { "path": "exact/path.tsx", "content": "<full updated file source>" }
+  ]
+}`,
+    `Current files:\n${filesContext}\n\nRequested UI/code change:\n${instruction}`,
+  );
+
+  const edited = editResult.parsed as Record<string, unknown>;
+  if (edited?.unsupported === true) {
+    throw new Error(
+      typeof edited.reason === "string" && edited.reason.trim()
+        ? edited.reason.trim()
+        : "That request was blocked by the Code Agent safety rules.",
+    );
+  }
+
+  const summary =
+    typeof edited?.summary === "string" && edited.summary.trim()
+      ? edited.summary.trim()
+      : instruction.slice(0, 72);
+  const explanation =
+    typeof edited?.explanation === "string" ? edited.explanation.trim() : "";
+
+  if (!Array.isArray(edited?.files) || edited.files.length === 0) {
+    throw new Error("Gemini did not return any file edits.");
+  }
+
+  const originalMap = new Map(originals.map((o) => [o.path, o]));
+  const files: CodeFileEdit[] = [];
+
+  for (const item of edited.files.slice(0, MAX_CODE_FILES)) {
+    if (!item || typeof item !== "object") continue;
+    const rec = item as Record<string, unknown>;
+    const path = typeof rec.path === "string" ? rec.path.trim() : "";
+    const updatedContent = typeof rec.content === "string" ? rec.content : "";
+    if (!isAllowedCodePath(path)) {
+      throw new Error(`Blocked disallowed file path: ${path}`);
+    }
+    if (!updatedContent.trim()) {
+      throw new Error(`Generated empty content for ${path}.`);
+    }
+    if (Buffer.byteLength(updatedContent, "utf-8") > MAX_CODE_FILE_BYTES) {
+      throw new Error(`Generated file too large: ${path}.`);
+    }
+    const orig = originalMap.get(path);
+    files.push({
+      path,
+      originalContent: orig?.content ?? "",
+      updatedContent,
+      exists: orig?.exists ?? false,
+    });
+  }
+
+  if (files.length === 0) {
+    throw new Error("No valid file edits were produced.");
+  }
+
+  return {
+    summary,
+    explanation,
+    files,
+    model: editResult.model,
+  };
+}
+
+export async function createMultiFilePullRequest(params: {
+  summary: string;
+  explanation: string;
+  files: Array<{ path: string; content: string }>;
+}): Promise<{
+  prUrl: string;
+  prNumber: number;
+  branch: string;
+  filesChanged: string[];
+}> {
+  const { token, repo, baseBranch } = getGitHubConfig();
+  if (!token) {
+    throw new Error("GITHUB_TOKEN is not configured.");
+  }
+  const headers = getGitHubHeaders(token);
+  const apiBase = `https://api.github.com/repos/${repo}`;
+
+  // Validate every path strictly before touching GitHub
+  for (const f of params.files) {
+    if (!isAllowedCodePath(f.path)) {
+      throw new Error(`Blocked disallowed file path: ${f.path}`);
+    }
+  }
+
+  // 1. Base branch SHA
+  const refRes = await fetch(`${apiBase}/git/ref/heads/${baseBranch}`, {
+    headers,
+    cache: "no-store",
+  });
+  if (!refRes.ok) {
+    throw new Error(`Failed to read base branch "${baseBranch}" (${refRes.status}).`);
+  }
+  const refData = (await refRes.json()) as { object: { sha: string } };
+  const baseSha = refData.object.sha;
+
+  // 2. Create feature branch
+  const slug = params.summary
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 36);
+  const stamp = new Date().toISOString().replace(/[-:TZ.]/g, "").slice(0, 14);
+  const branch = `code-agent/${stamp}-${slug || "ui-update"}`;
+
+  const createRefRes = await fetch(`${apiBase}/git/refs`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({
+      ref: `refs/heads/${branch}`,
+      sha: baseSha,
+    }),
+  });
+  if (!createRefRes.ok) {
+    const errText = await createRefRes.text().catch(() => "");
+    throw new Error(
+      `Failed to create branch "${branch}" (${createRefRes.status}): ${errText.slice(0, 200)}`,
+    );
+  }
+
+  // 3. Commit each file sequentially onto the branch
+  const filesChanged: string[] = [];
+  for (const f of params.files) {
+    const existingRes = await fetch(
+      `${apiBase}/contents/${f.path}?ref=${encodeURIComponent(branch)}`,
+      { headers, cache: "no-store" },
+    );
+    let existingSha: string | undefined;
+    if (existingRes.ok) {
+      const existingData = (await existingRes.json()) as { sha?: string };
+      existingSha = existingData.sha;
+    }
+
+    const body: Record<string, string> = {
+      message: `Code Agent: update ${f.path} — ${params.summary}`,
+      content: Buffer.from(f.content, "utf-8").toString("base64"),
+      branch,
+    };
+    if (existingSha) body.sha = existingSha;
+
+    const putRes = await fetch(`${apiBase}/contents/${f.path}`, {
+      method: "PUT",
+      headers,
+      body: JSON.stringify(body),
+    });
+    if (!putRes.ok) {
+      const errText = await putRes.text().catch(() => "");
+      throw new Error(
+        `Failed to commit ${f.path} (${putRes.status}): ${errText.slice(0, 200)}`,
+      );
+    }
+    filesChanged.push(f.path);
+  }
+
+  // 4. Open PR (never auto-merges!)
+  const prRes = await fetch(`${apiBase}/pulls`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({
+      title: `UI / Code update: ${params.summary}`,
+      head: branch,
+      base: baseBranch,
+      body: `## Summary\nAutomated React / UI update opened by the **Code / UI Agent**.\n\n- **Change:** ${params.summary}\n${params.explanation ? `- **Details:** ${params.explanation}\n` : ""}- **Files updated:**\n${filesChanged.map((p) => `  - \`${p}\``).join("\n")}\n\n> **Review required:** Changes are on branch \`${branch}\` and are **not** deployed until reviewed and merged into \`${baseBranch}\`.`,
+    }),
+  });
+  if (!prRes.ok) {
+    const errText = await prRes.text().catch(() => "");
+    throw new Error(
+      `Failed to open pull request (${prRes.status}): ${errText.slice(0, 200)}`,
+    );
+  }
+  const prData = (await prRes.json()) as { html_url: string; number: number };
+
+  return {
+    prUrl: prData.html_url,
+    prNumber: prData.number,
+    branch,
+    filesChanged,
   };
 }

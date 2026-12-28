@@ -4,7 +4,6 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import type { PortfolioData } from "@/data/portfolio";
 import {
-  applyPortfolioPatch,
   getAgentApiBaseUrl,
   validatePortfolio,
   type PortfolioPatch,
@@ -37,10 +36,27 @@ function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
   return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
 }
 
+type AgentMode = "content" | "code";
+
+interface CodeFileEdit {
+  path: string;
+  originalContent: string;
+  updatedContent: string;
+  exists: boolean;
+}
+
+interface CodeProposal {
+  summary: string;
+  explanation: string;
+  files: CodeFileEdit[];
+  model?: string;
+}
+
 interface AgentStatus {
   configured: boolean;
   llmProvider: "gemini" | "fallback";
   githubReady: boolean;
+  codeAgentReady?: boolean;
   repo: string;
 }
 
@@ -50,6 +66,12 @@ const EXAMPLE_PROMPTS = [
   "Add skill Playwright to Frontend Core",
   "Add project Content Sync Agent: Live portfolio editor that validates date conflicts and opens GitHub PRs",
   "Add highlight to Zscaler: Built runtime Content Sync Agent for portfolio and CV automation",
+];
+
+const CODE_EXAMPLE_PROMPTS = [
+  "Add cursor-pointer to the ThemeToggle button in ThemeToggle.tsx",
+  "Add a subtle hover glow to skill pills in SkillsMatrix.tsx",
+  "Make section eyebrow labels slightly larger across Hero and ExperienceTimeline",
 ];
 
 interface ContentAgentPanelProps {
@@ -96,6 +118,7 @@ export function ContentAgentPanel({
 }: ContentAgentPanelProps) {
   const { portfolio, isDraftActive, applyDraft, discardDraft } = usePortfolio();
 
+  const [mode, setMode] = useState<AgentMode>("content");
   const [instruction, setInstruction] = useState("");
   const passphrase = useSyncExternalStore(
     subscribePassphrase,
@@ -113,6 +136,7 @@ export function ContentAgentPanel({
 
   const [proposedPatch, setProposedPatch] = useState<PortfolioPatch | null>(null);
   const [proposedData, setProposedData] = useState<PortfolioData | null>(null);
+  const [codeProposal, setCodeProposal] = useState<CodeProposal | null>(null);
   const [issues, setIssues] = useState<ValidationIssue[]>(() =>
     validatePortfolio(portfolio),
   );
@@ -121,6 +145,7 @@ export function ContentAgentPanel({
     prUrl: string;
     prNumber: number;
     branch: string;
+    filesChanged?: string[];
   } | null>(null);
 
   const apiBase = getAgentApiBaseUrl();
@@ -221,6 +246,9 @@ export function ContentAgentPanel({
     setError(null);
     setPrResult(null);
     setPreviewApplied(false);
+    setProposedPatch(null);
+    setProposedData(null);
+    setCodeProposal(null);
 
     if (!instruction.trim()) {
       setError("Enter a plain-English update instruction first.");
@@ -233,6 +261,36 @@ export function ContentAgentPanel({
 
     setIsProposing(true);
     try {
+      if (mode === "code") {
+        const res = await fetch(`${apiBase}/api/content-agent/code-propose`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-agent-passphrase": passphrase.trim(),
+          },
+          body: JSON.stringify({
+            instruction: instruction.trim(),
+          }),
+        });
+        const data = (await res.json().catch(() => null)) as
+          | (CodeProposal & { error?: string })
+          | null;
+
+        if (!res.ok || !data?.files?.length) {
+          setError(data?.error || `Code propose failed (${res.status}).`);
+          return;
+        }
+
+        setCodeProposal({
+          summary: data.summary,
+          explanation: data.explanation,
+          files: data.files,
+          model: data.model,
+        });
+        setEngineUsed(data.model ? `gemini (${data.model})` : "gemini");
+        return;
+      }
+
       const res = await fetch(`${apiBase}/api/content-agent/propose`, {
         method: "POST",
         headers: {
@@ -264,10 +322,69 @@ export function ContentAgentPanel({
       setEngineUsed(data.model ? `${data.engine} (${data.model})` : data.engine ?? "backend");
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : "Could not reach /api/content-agent/propose.",
+        err instanceof Error
+          ? err.message
+          : "Could not reach the backend agent API.",
       );
     } finally {
       setIsProposing(false);
+    }
+  }
+
+  async function handleOpenCodePr() {
+    if (!codeProposal) return;
+    setError(null);
+    setPrResult(null);
+
+    if (!passphrase.trim()) {
+      setError("Enter your owner passphrase to open a GitHub PR.");
+      return;
+    }
+
+    setIsApplyingPr(true);
+    try {
+      const res = await fetch(`${apiBase}/api/content-agent/code-apply`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-agent-passphrase": passphrase.trim(),
+        },
+        body: JSON.stringify({
+          summary: codeProposal.summary,
+          explanation: codeProposal.explanation,
+          files: codeProposal.files.map((f) => ({
+            path: f.path,
+            updatedContent: f.updatedContent,
+          })),
+        }),
+      });
+      const data = (await res.json().catch(() => null)) as {
+        error?: string;
+        prUrl?: string;
+        prNumber?: number;
+        branch?: string;
+        filesChanged?: string[];
+      } | null;
+
+      if (!res.ok || !data?.prUrl || !data?.prNumber || !data?.branch) {
+        setError(data?.error || `Code PR creation failed (${res.status}).`);
+        return;
+      }
+
+      setPrResult({
+        prUrl: data.prUrl,
+        prNumber: data.prNumber,
+        branch: data.branch,
+        filesChanged: data.filesChanged,
+      });
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Could not reach /api/content-agent/code-apply.",
+      );
+    } finally {
+      setIsApplyingPr(false);
     }
   }
 
@@ -397,6 +514,49 @@ export function ContentAgentPanel({
           </span>
         </div>
 
+        {/* Mode Toggle */}
+        <div
+          className="inline-flex w-full rounded-xl border border-[var(--border)] bg-[var(--bg-subtle)] p-1"
+          role="tablist"
+          aria-label="Agent mode"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === "content"}
+            onClick={() => {
+              setMode("content");
+              setError(null);
+              setCodeProposal(null);
+            }}
+            className={`flex-1 cursor-pointer rounded-lg px-3 py-1.5 font-mono text-[11px] font-semibold transition-colors ${
+              mode === "content"
+                ? "bg-[var(--cta-bg)] text-[var(--cta-fg)]"
+                : "text-[var(--fg-muted)] hover:text-[var(--fg)]"
+            }`}
+          >
+            Content (portfolio.ts)
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === "code"}
+            onClick={() => {
+              setMode("code");
+              setError(null);
+              setProposedPatch(null);
+              setProposedData(null);
+            }}
+            className={`flex-1 cursor-pointer rounded-lg px-3 py-1.5 font-mono text-[11px] font-semibold transition-colors ${
+              mode === "code"
+                ? "bg-[var(--cta-bg)] text-[var(--cta-fg)]"
+                : "text-[var(--fg-muted)] hover:text-[var(--fg)]"
+            }`}
+          >
+            Code / UI (PR only)
+          </button>
+        </div>
+
         {/* Instruction Input */}
         <div className="space-y-2">
           <div className="flex items-center justify-between gap-2">
@@ -404,7 +564,9 @@ export function ContentAgentPanel({
               htmlFor="agent-instruction"
               className="block font-mono text-[11px] font-semibold uppercase tracking-wider text-[var(--cyan)]"
             >
-              1. Plain-English Content Update
+              {mode === "code"
+                ? "1. Describe UI / Code Change"
+                : "1. Plain-English Content Update"}
             </label>
             <button
               type="button"
@@ -430,21 +592,27 @@ export function ContentAgentPanel({
             rows={3}
             value={instruction}
             onChange={(e) => setInstruction(e.target.value)}
-            placeholder='e.g. "Update my Zscaler role to Principal Frontend Engineer" (or click Voice Input)'
+            placeholder={
+              mode === "code"
+                ? 'e.g. "Add cursor-pointer to ThemeToggle button" (opens a PR, never deploys directly)'
+                : 'e.g. "Update my Zscaler role to Principal Frontend Engineer" (or click Voice Input)'
+            }
             className="w-full rounded-xl border border-[var(--border)] bg-[var(--bg)]/80 px-3.5 py-2.5 text-sm text-[var(--fg)] placeholder:text-[var(--fg-subtle)] focus:border-[var(--violet)] focus:outline-none"
           />
 
           <div className="flex flex-wrap gap-1.5">
-            {EXAMPLE_PROMPTS.map((sample) => (
-              <button
-                key={sample}
-                type="button"
-                onClick={() => setInstruction(sample)}
-                className="cursor-pointer rounded-lg border border-[var(--border)] bg-[var(--bg-subtle)] px-2.5 py-1 text-left text-[11px] text-[var(--fg-muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--fg)]"
-              >
-                {sample.length > 42 ? `${sample.slice(0, 42)}…` : sample}
-              </button>
-            ))}
+            {(mode === "code" ? CODE_EXAMPLE_PROMPTS : EXAMPLE_PROMPTS).map(
+              (sample) => (
+                <button
+                  key={sample}
+                  type="button"
+                  onClick={() => setInstruction(sample)}
+                  className="cursor-pointer rounded-lg border border-[var(--border)] bg-[var(--bg-subtle)] px-2.5 py-1 text-left text-[11px] text-[var(--fg-muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--fg)]"
+                >
+                  {sample.length > 42 ? `${sample.slice(0, 42)}…` : sample}
+                </button>
+              ),
+            )}
           </div>
         </div>
 
@@ -508,6 +676,72 @@ export function ContentAgentPanel({
           </div>
         )}
 
+        {/* Code / UI Proposal Review */}
+        {codeProposal && (
+          <div className="space-y-3 rounded-2xl border border-[var(--border-strong)] bg-[var(--bg)]/70 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="font-mono text-[10px] uppercase tracking-wider text-[var(--cyan)]">
+                  2. Review Proposed Code Changes (PR only)
+                </p>
+                <p className="mt-0.5 text-sm font-semibold text-[var(--fg)]">
+                  {codeProposal.summary}
+                </p>
+                {codeProposal.explanation && (
+                  <p className="mt-1 text-xs text-[var(--fg-muted)]">
+                    {codeProposal.explanation}
+                  </p>
+                )}
+              </div>
+              {engineUsed && (
+                <span className="rounded-md border border-[var(--border)] px-2 py-0.5 font-mono text-[10px] text-[var(--fg-subtle)]">
+                  {engineUsed}
+                </span>
+              )}
+            </div>
+
+            <div className="space-y-2">
+              {codeProposal.files.map((file) => {
+                const origLines = file.originalContent
+                  ? file.originalContent.split("\n").length
+                  : 0;
+                const nextLines = file.updatedContent.split("\n").length;
+                const delta = nextLines - origLines;
+                return (
+                  <details
+                    key={file.path}
+                    className="rounded-xl border border-[var(--border)] bg-[var(--code-bg)]"
+                  >
+                    <summary className="flex cursor-pointer items-center justify-between gap-2 px-3 py-2 font-mono text-[11px] text-[var(--code-fg)]">
+                      <span className="truncate">{file.path}</span>
+                      <span className="shrink-0 text-[10px] text-[var(--cyan)]">
+                        {file.exists ? `${origLines} → ${nextLines} lines (${delta >= 0 ? `+${delta}` : delta})` : `new (${nextLines} lines)`}
+                      </span>
+                    </summary>
+                    <pre className="max-h-60 overflow-auto border-t border-white/10 p-3 font-mono text-[10.5px] text-[var(--code-fg)]">
+                      <code>{file.updatedContent}</code>
+                    </pre>
+                  </details>
+                );
+              })}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => void handleOpenCodePr()}
+                disabled={isApplyingPr}
+                className="cursor-pointer rounded-xl bg-[var(--cta-bg)] px-4 py-2 text-xs font-semibold text-[var(--cta-fg)] hover:bg-[var(--cta-bg-hover)] disabled:cursor-not-allowed disabled:opacity-45"
+              >
+                {isApplyingPr ? "Opening Code PR…" : "Approve & Open Code PR"}
+              </button>
+              <span className="text-[11px] text-[var(--fg-subtle)]">
+                Creates a PR branch; never deploys directly to main.
+              </span>
+            </div>
+          </div>
+        )}
+
         {/* Proposed Patch Review */}
         {proposedPatch && (
           <div className="space-y-3 rounded-2xl border border-[var(--border-strong)] bg-[var(--bg)]/70 p-4">
@@ -563,6 +797,11 @@ export function ContentAgentPanel({
             <p className="font-mono text-[11px] text-[var(--fg-muted)]">
               Branch: {prResult.branch}
             </p>
+            {prResult.filesChanged && prResult.filesChanged.length > 0 && (
+              <p className="font-mono text-[10.5px] text-[var(--fg-muted)]">
+                Files: {prResult.filesChanged.join(", ")}
+              </p>
+            )}
             <a
               href={prResult.prUrl}
               target="_blank"
