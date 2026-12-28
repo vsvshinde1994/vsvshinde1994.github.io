@@ -63,7 +63,7 @@ export function ContactFooter() {
                 type="button"
                 onClick={handleCopyEmail}
                 aria-label={copied ? "Email copied to clipboard" : `Copy ${profile.email}`}
-                className="cta-glow inline-flex h-11 items-center gap-2 rounded-xl bg-[var(--cta-bg)] px-5 text-sm font-semibold text-[var(--cta-fg)] transition-all hover:bg-[var(--cta-bg-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--cyan)]"
+                className="cta-glow inline-flex h-11 cursor-pointer items-center gap-2 rounded-xl bg-[var(--cta-bg)] px-5 text-sm font-semibold text-[var(--cta-fg)] transition-all hover:bg-[var(--cta-bg-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--cyan)]"
               >
                 {copied ? (
                   <>
