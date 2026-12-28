@@ -48,6 +48,13 @@ export function verifyOwnerPassphrase(provided: string | null): AuthCheckResult 
   return { ok: true, status: 200 };
 }
 
+export class OutOfContentScopeError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "OutOfContentScopeError";
+  }
+}
+
 export interface ProposalResult {
   patch: PortfolioPatch;
   engine: "gemini" | "local-parser";
@@ -56,12 +63,12 @@ export interface ProposalResult {
 
 const SYSTEM_PROMPT = `You are a structured Portfolio Content Sync Agent.
 You ONLY edit portfolio CONTENT data stored in src/data/portfolio.ts (profile text, metrics, experience, projects, skills, education, footerNote).
-You CANNOT modify React components, CSS, styling, layout, overlays, buttons, authentication, storage, voice features, or application code.
+You CANNOT modify React components, CSS, styling, colors, themes, Tailwind classes, layout, overlays, buttons, icons, animations, routes, authentication, storage, voice features, or application code.
 
-If the user's request asks to change UI, layout, styling, colors, overlays, buttons, modals, components, authentication/passphrase storage, features (e.g. voice mode), APIs, or code — DO NOT rewrite siteDescription or targetRoles to pretend the feature exists. Instead, return ONLY:
+If the user's request asks to change UI, layout, styling, colors, dark/light theme, Tailwind classes, CSS, cursor, fonts, spacing, overlays, buttons, modals, components, routes, authentication/passphrase storage, features (e.g. voice mode), APIs, or code — OR mixes content and UI/code changes — DO NOT rewrite siteDescription or targetRoles to pretend the feature exists. Instead, return ONLY:
 {
   "unsupported": true,
-  "reason": "Short clear explanation that this agent only edits portfolio content in src/data/portfolio.ts, not UI or application code."
+  "reason": "Routing to Code / UI Agent because this request edits UI styling, layout, or application components."
 }
 
 Otherwise, convert the user's plain-English content edit request into a JSON object matching:
@@ -160,7 +167,7 @@ export async function proposePortfolioPatch(
     (parsed as Record<string, unknown>).unsupported === true
   ) {
     const reason = (parsed as Record<string, unknown>).reason;
-    throw new Error(
+    throw new OutOfContentScopeError(
       typeof reason === "string" && reason.trim()
         ? reason.trim()
         : "This agent only edits portfolio content in src/data/portfolio.ts, not UI or application code.",
