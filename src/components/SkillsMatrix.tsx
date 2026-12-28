@@ -1,6 +1,10 @@
-import { portfolio } from "@/data/portfolio";
+"use client";
+
+import { usePortfolio } from "@/components/PortfolioPreviewProvider";
 
 export function SkillsMatrix() {
+  const { portfolio } = usePortfolio();
+
   return (
     <section
       id="skills"

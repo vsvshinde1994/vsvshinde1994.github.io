@@ -1,6 +1,8 @@
 import type { Metadata, Viewport } from "next";
 import { JetBrains_Mono, Plus_Jakarta_Sans } from "next/font/google";
 import { portfolio } from "@/data/portfolio";
+import { QueryProvider } from "@/components/QueryProvider";
+import { PortfolioPreviewProvider } from "@/components/PortfolioPreviewProvider";
 import "./globals.css";
 
 const plusJakarta = Plus_Jakarta_Sans({
@@ -76,7 +78,11 @@ export default function RootLayout({
       <head>
         <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
       </head>
-      <body className="min-h-screen antialiased">{children}</body>
+      <body className="min-h-screen antialiased">
+        <QueryProvider>
+          <PortfolioPreviewProvider>{children}</PortfolioPreviewProvider>
+        </QueryProvider>
+      </body>
     </html>
   );
 }

@@ -1,4 +1,6 @@
-import { portfolio } from "@/data/portfolio";
+"use client";
+
+import { usePortfolio } from "@/components/PortfolioPreviewProvider";
 import {
   ArrowUpRightIcon,
   DownloadIcon,
@@ -55,6 +57,7 @@ function CrystalPrism() {
 }
 
 export function Hero() {
+  const { portfolio } = usePortfolio();
   const { profile } = portfolio;
 
   return (

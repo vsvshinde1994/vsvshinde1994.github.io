@@ -1,7 +1,11 @@
-import { portfolio } from "@/data/portfolio";
+"use client";
+
+import { usePortfolio } from "@/components/PortfolioPreviewProvider";
 import { ArrowUpRightIcon, GitHubIcon } from "@/components/Icon";
 
 export function FeaturedProjects() {
+  const { portfolio } = usePortfolio();
+
   return (
     <section
       id="projects"
