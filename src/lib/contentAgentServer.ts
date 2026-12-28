@@ -97,7 +97,6 @@ export async function proposePortfolioPatch(
   currentPortfolio: PortfolioData,
 ): Promise<ProposalResult> {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
-  const model = process.env.GEMINI_MODEL?.trim() || "gemini-3.5-flash-lite";
 
   if (!apiKey) {
     const localPatch = parseLocalInstruction(instruction, currentPortfolio);
@@ -109,57 +108,10 @@ export async function proposePortfolioPatch(
     return { patch: localPatch, engine: "local-parser" };
   }
 
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-    model,
-  )}:generateContent?key=${encodeURIComponent(apiKey)}`;
-
-  const response = await fetch(endpoint, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      systemInstruction: {
-        parts: [{ text: SYSTEM_PROMPT }],
-      },
-      contents: [
-        {
-          role: "user",
-          parts: [
-            {
-              text: `Current portfolio JSON:\n${JSON.stringify(currentPortfolio)}\n\nRequested update:\n${instruction}`,
-            },
-          ],
-        },
-      ],
-      generationConfig: {
-        responseMimeType: "application/json",
-        temperature: 0.1,
-      },
-    }),
-  });
-
-  if (!response.ok) {
-    const errText = await response.text().catch(() => "");
-    throw new Error(
-      `Gemini API request failed (${response.status}): ${errText.slice(0, 240)}`,
-    );
-  }
-
-  const payload = (await response.json()) as {
-    candidates?: Array<{
-      content?: { parts?: Array<{ text?: string }> };
-    }>;
-  };
-  const rawText = payload.candidates?.[0]?.content?.parts?.[0]?.text;
-  if (!rawText) {
-    throw new Error("Gemini API returned an empty response.");
-  }
-
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(rawText);
-  } catch {
-    throw new Error("Gemini API returned invalid JSON.");
-  }
+  const { parsed, model } = await callGeminiJson(
+    SYSTEM_PROMPT,
+    `Current portfolio JSON:\n${JSON.stringify(currentPortfolio)}\n\nRequested update:\n${instruction}`,
+  );
 
   if (
     parsed &&
@@ -387,55 +339,95 @@ function getGitHubHeaders(token: string): Record<string, string> {
   };
 }
 
+const DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite";
+const DEFAULT_GEMINI_FALLBACK_MODELS = [
+  "gemini-3.6-flash",
+  "gemini-3-flash-preview",
+];
+const RETRYABLE_GEMINI_STATUSES = new Set([404, 429, 500, 502, 503, 504]);
+
+function getGeminiModelChain(): string[] {
+  const primary = process.env.GEMINI_MODEL?.trim() || DEFAULT_GEMINI_MODEL;
+  const configuredFallbacks = process.env.GEMINI_FALLBACK_MODELS?.trim();
+  const fallbacks = configuredFallbacks
+    ? configuredFallbacks
+        .split(",")
+        .map((m) => m.trim())
+        .filter(Boolean)
+    : DEFAULT_GEMINI_FALLBACK_MODELS;
+  return Array.from(new Set([primary, ...fallbacks]));
+}
+
 async function callGeminiJson(
   systemPrompt: string,
   userPrompt: string,
 ): Promise<{ parsed: unknown; model: string }> {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
-  const model = process.env.GEMINI_MODEL?.trim() || "gemini-3.5-flash-lite";
   if (!apiKey) {
-    throw new Error("GEMINI_API_KEY is required for Code / UI Agent mode.");
+    throw new Error("GEMINI_API_KEY is not configured.");
   }
 
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-    model,
-  )}:generateContent?key=${encodeURIComponent(apiKey)}`;
+  const models = getGeminiModelChain();
+  const failures: string[] = [];
 
-  const response = await fetch(endpoint, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      systemInstruction: { parts: [{ text: systemPrompt }] },
-      contents: [{ role: "user", parts: [{ text: userPrompt }] }],
-      generationConfig: {
-        responseMimeType: "application/json",
-        temperature: 0.1,
-      },
-    }),
-  });
+  for (const model of models) {
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+      model,
+    )}:generateContent?key=${encodeURIComponent(apiKey)}`;
 
-  if (!response.ok) {
-    const errText = await response.text().catch(() => "");
-    throw new Error(
-      `Gemini API request failed (${response.status}): ${errText.slice(0, 240)}`,
-    );
+    let response: Response;
+    try {
+      response = await fetch(endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: AbortSignal.timeout(45_000),
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: systemPrompt }] },
+          contents: [{ role: "user", parts: [{ text: userPrompt }] }],
+          generationConfig: {
+            responseMimeType: "application/json",
+          },
+        }),
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "network error";
+      failures.push(`${model}: ${msg}`);
+      continue;
+    }
+
+    if (!response.ok) {
+      const errText = await response.text().catch(() => "");
+      if (RETRYABLE_GEMINI_STATUSES.has(response.status)) {
+        failures.push(`${model}: HTTP ${response.status}`);
+        continue;
+      }
+      throw new Error(
+        `Gemini API request failed (${response.status}, ${model}): ${errText.slice(0, 240)}`,
+      );
+    }
+
+    const payload = (await response.json()) as {
+      candidates?: Array<{
+        content?: { parts?: Array<{ text?: string }> };
+      }>;
+    };
+    const rawText = payload.candidates?.[0]?.content?.parts?.[0]?.text;
+    if (!rawText) {
+      failures.push(`${model}: empty response`);
+      continue;
+    }
+
+    try {
+      return { parsed: JSON.parse(rawText), model };
+    } catch {
+      failures.push(`${model}: invalid JSON`);
+      continue;
+    }
   }
 
-  const payload = (await response.json()) as {
-    candidates?: Array<{
-      content?: { parts?: Array<{ text?: string }> };
-    }>;
-  };
-  const rawText = payload.candidates?.[0]?.content?.parts?.[0]?.text;
-  if (!rawText) {
-    throw new Error("Gemini API returned an empty response.");
-  }
-
-  try {
-    return { parsed: JSON.parse(rawText), model };
-  } catch {
-    throw new Error("Gemini API returned invalid JSON.");
-  }
+  throw new Error(
+    `All Gemini models are currently unavailable (${failures.join("; ")}). Please try again shortly.`,
+  );
 }
 
 export async function proposeCodeEdit(
