@@ -36,8 +36,6 @@ function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
   return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
 }
 
-type AgentMode = "content" | "code";
-
 interface CodeFileEdit {
   path: string;
   originalContent: string;
@@ -81,16 +79,10 @@ interface AuthSessionState {
   oauthConfigured: boolean;
 }
 
-const EXAMPLE_PROMPTS = [
-  "Update my headline to Staff Frontend & AI Systems Architect",
+const UNIFIED_EXAMPLE_PROMPTS = [
   "Update my Zscaler role to Principal Frontend Engineer",
   "Add skill Playwright to Frontend Core",
-  "Add project Content Sync Agent: Live portfolio editor that validates date conflicts and opens GitHub PRs",
-  "Add highlight to Zscaler: Built runtime Content Sync Agent for portfolio and CV automation",
-];
-
-const CODE_EXAMPLE_PROMPTS = [
-  "Add cursor-pointer to the ThemeToggle button in ThemeToggle.tsx",
+  "Add project Content Sync Agent: Live portfolio editor that validates conflicts and opens PRs",
   "Add a subtle hover glow to skill pills in SkillsMatrix.tsx",
   "Make section eyebrow labels slightly larger across Hero and ExperienceTimeline",
 ];
@@ -139,7 +131,6 @@ export function ContentAgentPanel({
 }: ContentAgentPanelProps) {
   const { portfolio, isDraftActive, applyDraft, discardDraft } = usePortfolio();
 
-  const [mode, setMode] = useState<AgentMode>("content");
   const [instruction, setInstruction] = useState("");
   const passphrase = useSyncExternalStore(
     subscribePassphrase,
@@ -148,7 +139,8 @@ export function ContentAgentPanel({
   );
   const [status, setStatus] = useState<AgentStatus | null>(null);
   const [authSession, setAuthSession] = useState<AuthSessionState | null>(null);
-  const [isProposing, setIsProposing] = useState(false);
+  const [proposeStage, setProposeStage] = useState<"idle" | "analyzing" | "code">("idle");
+  const isProposing = proposeStage !== "idle";
   const [isApplyingPr, setIsApplyingPr] = useState(false);
   const [isMergingDeploy, setIsMergingDeploy] = useState(false);
   const [confirmMergePr, setConfirmMergePr] = useState(false);
@@ -320,36 +312,8 @@ export function ContentAgentPanel({
       reqHeaders["x-agent-passphrase"] = passphrase.trim();
     }
 
-    setIsProposing(true);
+    setProposeStage("analyzing");
     try {
-      if (mode === "code") {
-        const res = await fetch(`${apiBase}/api/content-agent/code-propose`, {
-          method: "POST",
-          credentials: "include",
-          headers: reqHeaders,
-          body: JSON.stringify({
-            instruction: instruction.trim(),
-          }),
-        });
-        const data = (await res.json().catch(() => null)) as
-          | (CodeProposal & { error?: string })
-          | null;
-
-        if (!res.ok || !data?.files?.length) {
-          setError(data?.error || `Code propose failed (${res.status}).`);
-          return;
-        }
-
-        setCodeProposal({
-          summary: data.summary,
-          explanation: data.explanation,
-          files: data.files,
-          model: data.model,
-        });
-        setEngineUsed(data.model ? `gemini (${data.model})` : "gemini");
-        return;
-      }
-
       const res = await fetch(`${apiBase}/api/content-agent/propose`, {
         method: "POST",
         credentials: "include",
@@ -361,12 +325,45 @@ export function ContentAgentPanel({
       });
       const data = (await res.json().catch(() => null)) as {
         error?: string;
+        code?: string;
         patch?: PortfolioPatch;
         updatedPortfolio?: PortfolioData;
         issues?: ValidationIssue[];
         engine?: string;
         model?: string;
       } | null;
+
+      if (res.status === 422 && data?.code === "OUT_OF_CONTENT_SCOPE") {
+        // Automatically route UI / styling / component requests to Code / UI Agent
+        setProposeStage("code");
+        const codeRes = await fetch(`${apiBase}/api/content-agent/code-propose`, {
+          method: "POST",
+          credentials: "include",
+          headers: reqHeaders,
+          body: JSON.stringify({
+            instruction: instruction.trim(),
+          }),
+        });
+        const codeData = (await codeRes.json().catch(() => null)) as
+          | (CodeProposal & { error?: string })
+          | null;
+
+        if (!codeRes.ok || !codeData?.files?.length) {
+          setError(codeData?.error || `Code propose failed (${codeRes.status}).`);
+          return;
+        }
+
+        setCodeProposal({
+          summary: codeData.summary,
+          explanation: codeData.explanation,
+          files: codeData.files,
+          model: codeData.model,
+        });
+        setEngineUsed(
+          codeData.model ? `gemini (${codeData.model})` : "gemini",
+        );
+        return;
+      }
 
       if (!res.ok || !data?.patch || !data?.updatedPortfolio) {
         setError(data?.error || `Backend propose failed (${res.status}).`);
@@ -384,7 +381,7 @@ export function ContentAgentPanel({
           : "Could not reach the backend agent API.",
       );
     } finally {
-      setIsProposing(false);
+      setProposeStage("idle");
     }
   }
 
@@ -595,8 +592,9 @@ export function ContentAgentPanel({
             )}
           </div>
           <p className="mt-1 text-xs text-[var(--fg-muted)]">
-            Describe a plain-English update, preview it live right on the site,
-            check for date/duplicate conflicts, then approve to open a GitHub PR.
+            Describe any content or UI/code update in plain English — content
+            updates preview live, UI/code edits prepare a PR, and you can merge
+            &amp; deploy right here.
           </p>
         </div>
 
@@ -651,59 +649,14 @@ export function ContentAgentPanel({
           </span>
         </div>
 
-        {/* Mode Toggle */}
-        <div
-          className="inline-flex w-full rounded-xl border border-[var(--border)] bg-[var(--bg-subtle)] p-1"
-          role="tablist"
-          aria-label="Agent mode"
-        >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={mode === "content"}
-            onClick={() => {
-              setMode("content");
-              setError(null);
-              setCodeProposal(null);
-            }}
-            className={`flex-1 cursor-pointer rounded-lg px-3 py-1.5 font-mono text-[11px] font-semibold transition-colors ${
-              mode === "content"
-                ? "bg-[var(--cta-bg)] text-[var(--cta-fg)]"
-                : "text-[var(--fg-muted)] hover:text-[var(--fg)]"
-            }`}
-          >
-            Content (portfolio.ts)
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={mode === "code"}
-            onClick={() => {
-              setMode("code");
-              setError(null);
-              setProposedPatch(null);
-              setProposedData(null);
-            }}
-            className={`flex-1 cursor-pointer rounded-lg px-3 py-1.5 font-mono text-[11px] font-semibold transition-colors ${
-              mode === "code"
-                ? "bg-[var(--cta-bg)] text-[var(--cta-fg)]"
-                : "text-[var(--fg-muted)] hover:text-[var(--fg)]"
-            }`}
-          >
-            Code / UI (PR only)
-          </button>
-        </div>
-
-        {/* Instruction Input */}
+        {/* Unified Instruction Input (auto-routes content vs UI/code) */}
         <div className="space-y-2">
           <div className="flex items-center justify-between gap-2">
             <label
               htmlFor="agent-instruction"
               className="block font-mono text-[11px] font-semibold uppercase tracking-wider text-[var(--cyan)]"
             >
-              {mode === "code"
-                ? "1. Describe UI / Code Change"
-                : "1. Plain-English Content Update"}
+              1. Describe Content or UI / Code Update
             </label>
             <button
               type="button"
@@ -729,27 +682,21 @@ export function ContentAgentPanel({
             rows={3}
             value={instruction}
             onChange={(e) => setInstruction(e.target.value)}
-            placeholder={
-              mode === "code"
-                ? 'e.g. "Add cursor-pointer to ThemeToggle button" (opens a PR, never deploys directly)'
-                : 'e.g. "Update my Zscaler role to Principal Frontend Engineer" (or click Voice Input)'
-            }
+            placeholder='e.g. "Update my Zscaler role to Principal Engineer" or "Add a hover glow to skill pills" — auto-routes to content or code PR'
             className="w-full rounded-xl border border-[var(--border)] bg-[var(--bg)]/80 px-3.5 py-2.5 text-sm text-[var(--fg)] placeholder:text-[var(--fg-subtle)] focus:border-[var(--violet)] focus:outline-none"
           />
 
           <div className="flex flex-wrap gap-1.5">
-            {(mode === "code" ? CODE_EXAMPLE_PROMPTS : EXAMPLE_PROMPTS).map(
-              (sample) => (
-                <button
-                  key={sample}
-                  type="button"
-                  onClick={() => setInstruction(sample)}
-                  className="cursor-pointer rounded-lg border border-[var(--border)] bg-[var(--bg-subtle)] px-2.5 py-1 text-left text-[11px] text-[var(--fg-muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--fg)]"
-                >
-                  {sample.length > 42 ? `${sample.slice(0, 42)}…` : sample}
-                </button>
-              ),
-            )}
+            {UNIFIED_EXAMPLE_PROMPTS.map((sample) => (
+              <button
+                key={sample}
+                type="button"
+                onClick={() => setInstruction(sample)}
+                className="cursor-pointer rounded-lg border border-[var(--border)] bg-[var(--bg-subtle)] px-2.5 py-1 text-left text-[11px] text-[var(--fg-muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--fg)]"
+              >
+                {sample.length > 42 ? `${sample.slice(0, 42)}…` : sample}
+              </button>
+            ))}
           </div>
         </div>
 
@@ -826,7 +773,11 @@ export function ContentAgentPanel({
             disabled={isProposing}
             className="cursor-pointer rounded-xl bg-[var(--cta-bg)] px-4 py-2 text-xs font-semibold text-[var(--cta-fg)] hover:bg-[var(--cta-bg-hover)] disabled:cursor-not-allowed disabled:opacity-50"
           >
-            {isProposing ? "Proposing…" : "Propose with Backend Agent"}
+            {proposeStage === "code"
+              ? "Drafting Code / UI PR…"
+              : proposeStage === "analyzing"
+                ? "Analyzing…"
+                : "Propose Update"}
           </button>
           <Link
             href="/cv"

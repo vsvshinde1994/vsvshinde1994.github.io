@@ -1,6 +1,7 @@
 import { portfolio as basePortfolio, type PortfolioData } from "@/data/portfolio";
 import { applyPortfolioPatch, validatePortfolio } from "@/lib/contentAgent";
 import {
+  OutOfContentScopeError,
   proposePortfolioPatch,
 } from "@/lib/contentAgentServer";
 import { verifyAgentRequest } from "@/lib/contentAgentAuth";
@@ -71,6 +72,12 @@ export async function POST(request: Request) {
     );
   } catch (err) {
     const message = err instanceof Error ? err.message : "Failed to propose update.";
+    if (err instanceof OutOfContentScopeError) {
+      return Response.json(
+        { error: message, code: "OUT_OF_CONTENT_SCOPE" },
+        { status: 422, headers },
+      );
+    }
     return Response.json({ error: message }, { status: 422, headers });
   }
 }
