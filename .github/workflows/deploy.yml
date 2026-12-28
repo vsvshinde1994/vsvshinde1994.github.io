@@ -43,8 +43,22 @@ jobs:
 
       - name: Build static export
         env:
+          STATIC_EXPORT: "true"
           NEXT_PUBLIC_BASE_PATH: ${{ steps.basepath.outputs.base_path }}
-        run: npm run build
+          NEXT_PUBLIC_AGENT_API_URL: https://vishal-shinde-portfolio-coral.vercel.app
+        run: |
+          TMP_API="$(mktemp -d)/api"
+          restore_api() {
+            if [ -d "$TMP_API" ]; then
+              mv "$TMP_API" src/app/api
+            fi
+          }
+          trap restore_api EXIT
+          if [ -d "src/app/api" ]; then
+            mv src/app/api "$TMP_API"
+          fi
+          rm -rf .next/types
+          npm run build
 
       - name: Ensure .nojekyll exists
         run: touch out/.nojekyll
