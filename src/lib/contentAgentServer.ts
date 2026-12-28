@@ -321,6 +321,7 @@ export function getAgentServerStatus() {
         process.env.GITHUB_CLIENT_SECRET?.trim() &&
         process.env.SESSION_SECRET?.trim(),
     ),
+    deployHookReady: Boolean(process.env.VERCEL_DEPLOY_HOOK_URL?.trim()),
     repo:
       process.env.GITHUB_REPO?.trim() || "vsvshinde1994/vsvshinde1994.github.io",
   };
@@ -722,4 +723,260 @@ export async function createMultiFilePullRequest(params: {
     branch,
     filesChanged,
   };
+}
+
+// ---------------------------------------------------------------------------
+// Merge PR & Trigger Vercel Deploy Hook (GitHub OAuth only)
+// ---------------------------------------------------------------------------
+
+export class MergeDeployError extends Error {
+  status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = "MergeDeployError";
+    this.status = status;
+  }
+}
+
+export interface MergeDeployResult {
+  merged: boolean;
+  alreadyMerged: boolean;
+  prNumber: number;
+  prUrl: string;
+  mergeCommitSha: string | null;
+  deployTriggered: boolean;
+  deployJobId: string | null;
+  deployState: string | null;
+  deployNote?: string;
+}
+
+const VERCEL_DEPLOY_HOOK_PREFIX =
+  "https://api.vercel.com/v1/integrations/deploy/";
+
+export async function mergePullRequestAndDeploy(params: {
+  prNumber: number;
+  expectedHeadRef?: string;
+}): Promise<MergeDeployResult> {
+  if (!Number.isInteger(params.prNumber) || params.prNumber <= 0) {
+    throw new MergeDeployError(400, "A valid positive integer prNumber is required.");
+  }
+
+  const { token, repo, baseBranch } = getGitHubConfig();
+  if (!token) {
+    throw new MergeDeployError(
+      503,
+      "GITHUB_TOKEN is not configured in Vercel Environment Variables.",
+    );
+  }
+
+  const headers = getGitHubHeaders(token);
+  const apiBase = `https://api.github.com/repos/${repo}`;
+
+  // 1. Inspect PR state & safety checks
+  const prRes = await fetch(`${apiBase}/pulls/${params.prNumber}`, {
+    headers,
+    cache: "no-store",
+  });
+  if (!prRes.ok) {
+    const status = prRes.status === 404 ? 404 : 502;
+    throw new MergeDeployError(
+      status,
+      `Failed to read PR #${params.prNumber} (${prRes.status}).`,
+    );
+  }
+
+  const pr = (await prRes.json()) as {
+    number: number;
+    html_url: string;
+    title: string;
+    state: string;
+    merged: boolean;
+    mergeable: boolean | null;
+    merge_commit_sha: string | null;
+    head: { ref: string; sha: string; repo?: { full_name?: string } | null };
+    base: { ref: string };
+  };
+
+  if (pr.base.ref !== baseBranch) {
+    throw new MergeDeployError(
+      409,
+      `PR #${pr.number} targets "${pr.base.ref}" instead of "${baseBranch}".`,
+    );
+  }
+  if (
+    !pr.head.repo?.full_name ||
+    pr.head.repo.full_name.toLowerCase() !== repo.toLowerCase()
+  ) {
+    throw new MergeDeployError(
+      403,
+      "Merging pull requests from external forks is not allowed.",
+    );
+  }
+  if (params.expectedHeadRef && pr.head.ref !== params.expectedHeadRef) {
+    throw new MergeDeployError(
+      409,
+      `PR #${pr.number} head branch "${pr.head.ref}" does not match expected branch "${params.expectedHeadRef}".`,
+    );
+  }
+
+  let alreadyMerged = false;
+  let mergeCommitSha: string | null = pr.merge_commit_sha;
+
+  if (pr.merged) {
+    alreadyMerged = true;
+  } else {
+    if (pr.state !== "open") {
+      throw new MergeDeployError(
+        409,
+        `PR #${pr.number} is ${pr.state} and cannot be merged.`,
+      );
+    }
+    if (pr.mergeable === false) {
+      throw new MergeDeployError(
+        409,
+        `PR #${pr.number} has merge conflicts. Resolve them on GitHub before merging.`,
+      );
+    }
+
+    // Check CI check-runs when the token has access
+    const checksRes = await fetch(
+      `${apiBase}/commits/${encodeURIComponent(pr.head.sha)}/check-runs`,
+      { headers, cache: "no-store" },
+    );
+    if (checksRes.ok) {
+      const checksData = (await checksRes.json()) as {
+        check_runs?: Array<{
+          name: string;
+          status: string;
+          conclusion: string | null;
+        }>;
+      };
+      for (const run of checksData.check_runs ?? []) {
+        if (run.status !== "completed") {
+          throw new MergeDeployError(
+            409,
+            `CI check "${run.name}" is still ${run.status}. Wait for it to finish before merging.`,
+          );
+        }
+        if (
+          run.conclusion === "failure" ||
+          run.conclusion === "timed_out" ||
+          run.conclusion === "cancelled" ||
+          run.conclusion === "action_required"
+        ) {
+          throw new MergeDeployError(
+            409,
+            `CI check "${run.name}" ended with "${run.conclusion}". Fix it before merging.`,
+          );
+        }
+      }
+    }
+
+    // 2. Squash-merge PR pinned to the inspected head SHA
+    const mergeRes = await fetch(`${apiBase}/pulls/${pr.number}/merge`, {
+      method: "PUT",
+      headers,
+      body: JSON.stringify({
+        merge_method: "squash",
+        commit_title: `${pr.title} (#${pr.number})`,
+        sha: pr.head.sha,
+      }),
+    });
+    if (!mergeRes.ok) {
+      const errBody = (await mergeRes.json().catch(() => null)) as {
+        message?: string;
+      } | null;
+      throw new MergeDeployError(
+        mergeRes.status === 405 || mergeRes.status === 409 ? 409 : 502,
+        errBody?.message ||
+          `GitHub failed to merge PR #${pr.number} (${mergeRes.status}).`,
+      );
+    }
+    const mergeData = (await mergeRes.json()) as {
+      merged?: boolean;
+      sha?: string;
+      message?: string;
+    };
+    if (!mergeData.merged) {
+      throw new MergeDeployError(
+        409,
+        mergeData.message || `PR #${pr.number} was not merged.`,
+      );
+    }
+    mergeCommitSha = mergeData.sha ?? null;
+  }
+
+  // 3. Trigger Vercel Deploy Hook (non-fatal if missing/failed after merge)
+  const hookUrl = process.env.VERCEL_DEPLOY_HOOK_URL?.trim();
+  if (!hookUrl) {
+    return {
+      merged: true,
+      alreadyMerged,
+      prNumber: pr.number,
+      prUrl: pr.html_url,
+      mergeCommitSha,
+      deployTriggered: false,
+      deployJobId: null,
+      deployState: null,
+      deployNote:
+        "PR merged. Set VERCEL_DEPLOY_HOOK_URL in Vercel Environment Variables to trigger deployments automatically.",
+    };
+  }
+  if (!hookUrl.startsWith(VERCEL_DEPLOY_HOOK_PREFIX)) {
+    return {
+      merged: true,
+      alreadyMerged,
+      prNumber: pr.number,
+      prUrl: pr.html_url,
+      mergeCommitSha,
+      deployTriggered: false,
+      deployJobId: null,
+      deployState: null,
+      deployNote:
+        "PR merged, but VERCEL_DEPLOY_HOOK_URL must start with https://api.vercel.com/v1/integrations/deploy/.",
+    };
+  }
+
+  try {
+    const hookRes = await fetch(hookUrl, { method: "POST" });
+    if (!hookRes.ok) {
+      return {
+        merged: true,
+        alreadyMerged,
+        prNumber: pr.number,
+        prUrl: pr.html_url,
+        mergeCommitSha,
+        deployTriggered: false,
+        deployJobId: null,
+        deployState: null,
+        deployNote: `PR merged, but the Vercel Deploy Hook returned HTTP ${hookRes.status}.`,
+      };
+    }
+    const hookData = (await hookRes.json().catch(() => null)) as {
+      job?: { id?: string; state?: string };
+    } | null;
+    return {
+      merged: true,
+      alreadyMerged,
+      prNumber: pr.number,
+      prUrl: pr.html_url,
+      mergeCommitSha,
+      deployTriggered: true,
+      deployJobId: hookData?.job?.id ?? null,
+      deployState: hookData?.job?.state ?? "PENDING",
+    };
+  } catch {
+    return {
+      merged: true,
+      alreadyMerged,
+      prNumber: pr.number,
+      prUrl: pr.html_url,
+      mergeCommitSha,
+      deployTriggered: false,
+      deployJobId: null,
+      deployState: null,
+      deployNote: "PR merged, but reaching the Vercel Deploy Hook failed.",
+    };
+  }
 }

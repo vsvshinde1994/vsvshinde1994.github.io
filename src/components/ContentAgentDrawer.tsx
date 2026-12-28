@@ -58,7 +58,21 @@ interface AgentStatus {
   githubReady: boolean;
   codeAgentReady?: boolean;
   oauthReady?: boolean;
+  deployHookReady?: boolean;
   repo: string;
+}
+
+interface MergeDeployState {
+  merged: boolean;
+  alreadyMerged: boolean;
+  prNumber: number;
+  prUrl: string;
+  mergeCommitSha: string | null;
+  deployTriggered: boolean;
+  deployJobId: string | null;
+  deployState: string | null;
+  deployNote?: string;
+  mergedBy?: string;
 }
 
 interface AuthSessionState {
@@ -136,6 +150,8 @@ export function ContentAgentPanel({
   const [authSession, setAuthSession] = useState<AuthSessionState | null>(null);
   const [isProposing, setIsProposing] = useState(false);
   const [isApplyingPr, setIsApplyingPr] = useState(false);
+  const [isMergingDeploy, setIsMergingDeploy] = useState(false);
+  const [confirmMergePr, setConfirmMergePr] = useState(false);
   const [isListening, setIsListening] = useState(false);
   const recognitionRef = useRef<BrowserSpeechRecognition | null>(null);
   const baseInstructionRef = useRef("");
@@ -155,6 +171,7 @@ export function ContentAgentPanel({
     branch: string;
     filesChanged?: string[];
   } | null>(null);
+  const [mergeResult, setMergeResult] = useState<MergeDeployState | null>(null);
 
   const apiBase = getAgentApiBaseUrl();
 
@@ -275,6 +292,8 @@ export function ContentAgentPanel({
   async function runBackendPropose() {
     setError(null);
     setPrResult(null);
+    setMergeResult(null);
+    setConfirmMergePr(false);
     setPreviewApplied(false);
     setProposedPatch(null);
     setProposedData(null);
@@ -373,6 +392,8 @@ export function ContentAgentPanel({
     if (!codeProposal) return;
     setError(null);
     setPrResult(null);
+    setMergeResult(null);
+    setConfirmMergePr(false);
 
     const hasAuth = authSession?.authenticated || Boolean(passphrase.trim());
     if (!hasAuth) {
@@ -447,6 +468,8 @@ export function ContentAgentPanel({
     if (!proposedPatch) return;
     setError(null);
     setPrResult(null);
+    setMergeResult(null);
+    setConfirmMergePr(false);
 
     if (errorCount > 0) {
       setError("Resolve validation errors before opening a Pull Request.");
@@ -503,6 +526,53 @@ export function ContentAgentPanel({
       );
     } finally {
       setIsApplyingPr(false);
+    }
+  }
+
+  async function handleMergeAndDeploy() {
+    if (!prResult) return;
+    setError(null);
+    setConfirmMergePr(false);
+    setIsMergingDeploy(true);
+    try {
+      const res = await fetch(`${apiBase}/api/content-agent/merge-deploy`, {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          prNumber: prResult.prNumber,
+          expectedHeadRef: prResult.branch,
+        }),
+      });
+      const data = (await res.json().catch(() => null)) as
+        | (Partial<MergeDeployState> & { error?: string })
+        | null;
+
+      if (!res.ok || !data?.merged) {
+        setError(data?.error || `Merge & Deploy failed (${res.status}).`);
+        return;
+      }
+
+      setMergeResult({
+        merged: true,
+        alreadyMerged: Boolean(data.alreadyMerged),
+        prNumber: data.prNumber ?? prResult.prNumber,
+        prUrl: data.prUrl ?? prResult.prUrl,
+        mergeCommitSha: data.mergeCommitSha ?? null,
+        deployTriggered: Boolean(data.deployTriggered),
+        deployJobId: data.deployJobId ?? null,
+        deployState: data.deployState ?? null,
+        deployNote: data.deployNote,
+        mergedBy: data.mergedBy,
+      });
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Could not reach /api/content-agent/merge-deploy.",
+      );
+    } finally {
+      setIsMergingDeploy(false);
     }
   }
 
@@ -569,6 +639,15 @@ export function ContentAgentPanel({
             }`}
           >
             GitHub PR: {status?.githubReady ? "Connected" : "Needs GITHUB_TOKEN"}
+          </span>
+          <span
+            className={`rounded-full border px-2.5 py-0.5 ${
+              status?.deployHookReady
+                ? "border-[var(--emerald)]/40 bg-[var(--emerald-soft)] text-[var(--emerald)]"
+                : "border-[var(--border)] bg-[var(--bg-subtle)] text-[var(--fg-muted)]"
+            }`}
+          >
+            Deploy Hook: {status?.deployHookReady ? "Ready" : "Not set"}
           </span>
         </div>
 
@@ -879,27 +958,140 @@ export function ContentAgentPanel({
         {prResult && (
           <div
             role="status"
-            className="space-y-1 rounded-xl border border-[var(--emerald)]/40 bg-[var(--emerald-soft)] p-3.5 text-xs text-[var(--fg)]"
+            className="space-y-2.5 rounded-xl border border-[var(--emerald)]/40 bg-[var(--emerald-soft)] p-3.5 text-xs text-[var(--fg)]"
           >
-            <p className="font-semibold text-[var(--emerald)]">
-              Pull Request #{prResult.prNumber} opened!
+            <div className="space-y-1">
+              <p className="font-semibold text-[var(--emerald)]">
+                Pull Request #{prResult.prNumber} opened!
+              </p>
+              <p className="font-mono text-[11px] text-[var(--fg-muted)]">
+                Branch: {prResult.branch}
+              </p>
+              {prResult.filesChanged && prResult.filesChanged.length > 0 && (
+                <p className="font-mono text-[10.5px] text-[var(--fg-muted)]">
+                  Files: {prResult.filesChanged.join(", ")}
+                </p>
+              )}
+              <a
+                href={prResult.prUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-block font-mono text-[11px] text-[var(--cyan)] hover:underline"
+              >
+                {prResult.prUrl}
+              </a>
+            </div>
+
+            {!mergeResult?.deployTriggered && (
+              <div className="space-y-2 border-t border-[var(--emerald)]/25 pt-2.5">
+                {authSession?.authenticated ? (
+                  confirmMergePr ? (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => void handleMergeAndDeploy()}
+                        disabled={isMergingDeploy}
+                        className="cursor-pointer rounded-lg bg-[var(--emerald)] px-3.5 py-1.5 text-xs font-bold text-[#052319] hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        {isMergingDeploy
+                          ? "Merging & Deploying…"
+                          : mergeResult?.merged
+                            ? "Confirm Deploy Hook"
+                            : `Confirm Merge #${prResult.prNumber} & Deploy`}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmMergePr(false)}
+                        disabled={isMergingDeploy}
+                        className="cursor-pointer rounded-lg border border-[var(--border-strong)] px-3 py-1.5 text-xs text-[var(--fg-muted)] hover:text-[var(--fg)]"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setConfirmMergePr(true)}
+                        disabled={isMergingDeploy}
+                        className="cursor-pointer rounded-lg bg-[var(--cta-bg)] px-3.5 py-1.5 text-xs font-semibold text-[var(--cta-fg)] hover:bg-[var(--cta-bg-hover)] disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        {isMergingDeploy
+                          ? "Merging & Deploying…"
+                          : mergeResult?.merged
+                            ? "Retry Deploy Hook"
+                            : "Merge PR & Deploy"}
+                      </button>
+                      <span className="text-[10.5px] text-[var(--fg-muted)]">
+                        Squash-merges to main{status?.deployHookReady ? " and triggers Vercel deploy" : " (set VERCEL_DEPLOY_HOOK_URL to auto-deploy)"}.
+                      </span>
+                    </div>
+                  )
+                ) : (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled
+                      className="cursor-not-allowed rounded-lg border border-[var(--border)] bg-[var(--bg-subtle)] px-3.5 py-1.5 text-xs font-semibold text-[var(--fg-subtle)] opacity-70"
+                    >
+                      Merge PR &amp; Deploy
+                    </button>
+                    <span className="text-[10.5px] text-[var(--fg-muted)]">
+                      Sign in with GitHub to merge &amp; deploy.
+                    </span>
+                    {authSession?.oauthConfigured && (
+                      <a
+                        href={`${apiBase}/api/auth/github`}
+                        className="font-mono text-[10.5px] font-semibold text-[var(--cyan)] hover:underline"
+                      >
+                        Sign in with GitHub
+                      </a>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        {mergeResult && (
+          <div
+            role="status"
+            className={`space-y-1 rounded-xl border p-3.5 text-xs ${
+              mergeResult.deployTriggered
+                ? "border-[var(--cyan)]/40 bg-[var(--cyan-soft)] text-[var(--fg)]"
+                : "border-[var(--amber)]/40 bg-[var(--amber-soft)] text-[var(--fg)]"
+            }`}
+          >
+            <p
+              className={`font-semibold ${
+                mergeResult.deployTriggered
+                  ? "text-[var(--cyan)]"
+                  : "text-[var(--amber)]"
+              }`}
+            >
+              PR #{mergeResult.prNumber}{" "}
+              {mergeResult.alreadyMerged ? "was already merged" : "merged"}
+              {mergeResult.mergedBy ? ` by @${mergeResult.mergedBy}` : ""}
             </p>
-            <p className="font-mono text-[11px] text-[var(--fg-muted)]">
-              Branch: {prResult.branch}
-            </p>
-            {prResult.filesChanged && prResult.filesChanged.length > 0 && (
-              <p className="font-mono text-[10.5px] text-[var(--fg-muted)]">
-                Files: {prResult.filesChanged.join(", ")}
+            {mergeResult.mergeCommitSha && (
+              <p className="font-mono text-[11px] text-[var(--fg-muted)]">
+                Commit: {mergeResult.mergeCommitSha.slice(0, 7)}
               </p>
             )}
-            <a
-              href={prResult.prUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-block font-mono text-[11px] text-[var(--cyan)] hover:underline"
-            >
-              {prResult.prUrl}
-            </a>
+            {mergeResult.deployTriggered ? (
+              <p className="font-mono text-[11px] text-[var(--emerald)]">
+                Vercel deploy triggered
+                {mergeResult.deployJobId ? ` (job ${mergeResult.deployJobId})` : ""}
+                {mergeResult.deployState ? ` · ${mergeResult.deployState}` : ""}
+              </p>
+            ) : (
+              mergeResult.deployNote && (
+                <p className="text-[11px] text-[var(--amber)]">
+                  {mergeResult.deployNote}
+                </p>
+              )
+            )}
           </div>
         )}
 
