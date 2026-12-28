@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import type { PortfolioData } from "@/data/portfolio";
 import {
@@ -33,6 +33,39 @@ interface ContentAgentPanelProps {
   onClose?: () => void;
 }
 
+const PASSPHRASE_SESSION_KEY = "portfolio-agent-passphrase-session";
+const passphraseListeners = new Set<() => void>();
+
+function readPassphraseSnapshot(): string {
+  if (typeof window === "undefined") return "";
+  try {
+    return window.sessionStorage.getItem(PASSPHRASE_SESSION_KEY) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+function writePassphraseSnapshot(next: string) {
+  if (typeof window === "undefined") return;
+  try {
+    if (next) {
+      window.sessionStorage.setItem(PASSPHRASE_SESSION_KEY, next);
+    } else {
+      window.sessionStorage.removeItem(PASSPHRASE_SESSION_KEY);
+    }
+  } catch {
+    // Ignore storage access errors
+  }
+  passphraseListeners.forEach((listener) => listener());
+}
+
+function subscribePassphrase(onStoreChange: () => void) {
+  passphraseListeners.add(onStoreChange);
+  return () => {
+    passphraseListeners.delete(onStoreChange);
+  };
+}
+
 export function ContentAgentPanel({
   embedded = false,
   onClose,
@@ -40,7 +73,11 @@ export function ContentAgentPanel({
   const { portfolio, isDraftActive, applyDraft, discardDraft } = usePortfolio();
 
   const [instruction, setInstruction] = useState("");
-  const [passphrase, setPassphrase] = useState("");
+  const passphrase = useSyncExternalStore(
+    subscribePassphrase,
+    readPassphraseSnapshot,
+    () => "",
+  );
   const [status, setStatus] = useState<AgentStatus | null>(null);
   const [isProposing, setIsProposing] = useState(false);
   const [isApplyingPr, setIsApplyingPr] = useState(false);
@@ -60,6 +97,10 @@ export function ContentAgentPanel({
   } | null>(null);
 
   const apiBase = getAgentApiBaseUrl();
+
+  function updatePassphrase(next: string) {
+    writePassphraseSnapshot(next);
+  }
 
   useEffect(() => {
     let cancelled = false;
@@ -312,22 +353,33 @@ export function ContentAgentPanel({
           </div>
         </div>
 
-        {/* Owner Passphrase (in-memory only) */}
+        {/* Owner Passphrase (tab-scoped sessionStorage only) */}
         <div className="space-y-1.5">
-          <label
-            htmlFor="agent-passphrase"
-            className="block font-mono text-[11px] font-semibold uppercase tracking-wider text-[var(--fg-muted)]"
-          >
-            Owner Passphrase{" "}
-            <span className="font-normal normal-case text-[var(--fg-subtle)]">
-              (required only for Gemini backend &amp; GitHub PRs; never saved)
-            </span>
-          </label>
+          <div className="flex items-center justify-between gap-2">
+            <label
+              htmlFor="agent-passphrase"
+              className="block font-mono text-[11px] font-semibold uppercase tracking-wider text-[var(--fg-muted)]"
+            >
+              Owner Passphrase{" "}
+              <span className="font-normal normal-case text-[var(--fg-subtle)]">
+                (kept in this tab only; clears on tab close)
+              </span>
+            </label>
+            {passphrase && (
+              <button
+                type="button"
+                onClick={() => updatePassphrase("")}
+                className="cursor-pointer font-mono text-[10px] text-[var(--fg-subtle)] hover:text-rose-300"
+              >
+                Clear
+              </button>
+            )}
+          </div>
           <input
             id="agent-passphrase"
             type="password"
             value={passphrase}
-            onChange={(e) => setPassphrase(e.target.value)}
+            onChange={(e) => updatePassphrase(e.target.value)}
             placeholder="Matches AGENT_PASSPHRASE env var on Vercel"
             autoComplete="off"
             className="w-full rounded-xl border border-[var(--border)] bg-[var(--bg)]/80 px-3.5 py-2 text-sm text-[var(--fg)] placeholder:text-[var(--fg-subtle)] focus:border-[var(--violet)] focus:outline-none"
@@ -511,18 +563,12 @@ export function ContentAgentPanel({
 export function ContentAgentDrawer({ onClose }: { onClose: () => void }) {
   return (
     <div
-      className="print:hidden fixed inset-0 z-50 flex justify-end bg-black/55 backdrop-blur-sm"
+      className="print:hidden pointer-events-none fixed inset-0 z-50 flex justify-end"
       role="dialog"
-      aria-modal="true"
+      aria-modal="false"
       aria-label="Site Content and CV Sync Agent"
     >
-      <button
-        type="button"
-        aria-label="Close drawer backdrop"
-        onClick={onClose}
-        className="flex-1 cursor-default"
-      />
-      <div className="relative h-full w-full max-w-xl border-l border-[var(--border-strong)] bg-[var(--bg)] shadow-2xl">
+      <div className="pointer-events-auto relative h-full w-full max-w-md border-l border-[var(--border-strong)] bg-[var(--bg)]/95 shadow-2xl backdrop-blur-xl">
         <ContentAgentPanel onClose={onClose} />
       </div>
     </div>
