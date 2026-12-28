@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { portfolio } from "@/data/portfolio";
+import { usePortfolio } from "@/components/PortfolioPreviewProvider";
 import {
   CheckIcon,
   CopyIcon,
@@ -13,6 +13,7 @@ import {
 } from "@/components/Icon";
 
 export function ContactFooter() {
+  const { portfolio } = usePortfolio();
   const [copied, setCopied] = useState(false);
   const { profile } = portfolio;
 

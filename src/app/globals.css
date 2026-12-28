@@ -170,3 +170,58 @@ body {
   background-color: var(--violet-soft);
   color: var(--fg);
 }
+
+/* Custom range slider for the JS Event Loop Visualizer */
+.el-speed-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 6px;
+  border-radius: 999px;
+  outline: none;
+}
+
+.el-speed-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  background: #3b82f6;
+  border: 2px solid #93c5fd;
+  box-shadow: 0 0 10px rgba(59, 130, 246, 0.55);
+  cursor: pointer;
+  transition: transform 120ms ease, background-color 120ms ease;
+}
+
+.el-speed-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.1);
+  background: #60a5fa;
+}
+
+.el-speed-slider::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  background: #3b82f6;
+  border: 2px solid #93c5fd;
+  box-shadow: 0 0 10px rgba(59, 130, 246, 0.55);
+  cursor: pointer;
+}
+
+/* Printable /cv route layout */
+@page {
+  size: A4 portrait;
+  margin: 11mm 12mm;
+}
+
+@media print {
+  * {
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  body {
+    background: #ffffff !important;
+    color: #0f172a !important;
+  }
+}

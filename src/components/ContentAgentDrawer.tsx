@@ -1,0 +1,530 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import Link from "next/link";
+import type { PortfolioData } from "@/data/portfolio";
+import {
+  applyPortfolioPatch,
+  getAgentApiBaseUrl,
+  parseLocalInstruction,
+  validatePortfolio,
+  type PortfolioPatch,
+  type ValidationIssue,
+} from "@/lib/contentAgent";
+import { usePortfolio } from "@/components/PortfolioPreviewProvider";
+
+interface AgentStatus {
+  configured: boolean;
+  llmProvider: "gemini" | "fallback";
+  githubReady: boolean;
+  repo: string;
+}
+
+const EXAMPLE_PROMPTS = [
+  "Update my headline to Staff Frontend & AI Systems Architect",
+  "Update my Zscaler role to Principal Frontend Engineer",
+  "Add skill Playwright to Frontend Core",
+  "Add project Content Sync Agent: Live portfolio editor that validates date conflicts and opens GitHub PRs",
+  "Add highlight to Zscaler: Built runtime Content Sync Agent for portfolio and CV automation",
+];
+
+interface ContentAgentPanelProps {
+  embedded?: boolean;
+  onClose?: () => void;
+}
+
+export function ContentAgentPanel({
+  embedded = false,
+  onClose,
+}: ContentAgentPanelProps) {
+  const { portfolio, isDraftActive, applyDraft, discardDraft } = usePortfolio();
+
+  const [instruction, setInstruction] = useState("");
+  const [passphrase, setPassphrase] = useState("");
+  const [status, setStatus] = useState<AgentStatus | null>(null);
+  const [isProposing, setIsProposing] = useState(false);
+  const [isApplyingPr, setIsApplyingPr] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [engineUsed, setEngineUsed] = useState<string | null>(null);
+
+  const [proposedPatch, setProposedPatch] = useState<PortfolioPatch | null>(null);
+  const [proposedData, setProposedData] = useState<PortfolioData | null>(null);
+  const [issues, setIssues] = useState<ValidationIssue[]>(() =>
+    validatePortfolio(portfolio),
+  );
+  const [previewApplied, setPreviewApplied] = useState(false);
+  const [prResult, setPrResult] = useState<{
+    prUrl: string;
+    prNumber: number;
+    branch: string;
+  } | null>(null);
+
+  const apiBase = getAgentApiBaseUrl();
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch(`${apiBase}/api/content-agent/status`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: AgentStatus | null) => {
+        if (!cancelled && data) setStatus(data);
+      })
+      .catch(() => {
+        if (!cancelled) setStatus(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [apiBase]);
+
+  const errorCount = issues.filter((i) => i.severity === "error").length;
+  const warningCount = issues.filter((i) => i.severity === "warning").length;
+
+  function runLocalPreview() {
+    setError(null);
+    setPrResult(null);
+    setPreviewApplied(false);
+
+    const parsed = parseLocalInstruction(instruction, portfolio);
+    if (!parsed) {
+      setError(
+        'Could not match a built-in pattern. Try "Update my headline to ...", "Update my Zscaler role to ...", "Add skill X to Frontend Core", or "Add project Title: description" — or use Propose with Backend Agent once GEMINI_API_KEY is configured.',
+      );
+      return;
+    }
+
+    const updated = applyPortfolioPatch(portfolio, parsed);
+    const nextIssues = validatePortfolio(updated);
+
+    setProposedPatch(parsed);
+    setProposedData(updated);
+    setIssues(nextIssues);
+    setEngineUsed("local-browser-parser");
+  }
+
+  async function runBackendPropose() {
+    setError(null);
+    setPrResult(null);
+    setPreviewApplied(false);
+
+    if (!instruction.trim()) {
+      setError("Enter a plain-English update instruction first.");
+      return;
+    }
+    if (!passphrase.trim()) {
+      setError("Enter your owner passphrase to call the backend agent.");
+      return;
+    }
+
+    setIsProposing(true);
+    try {
+      const res = await fetch(`${apiBase}/api/content-agent/propose`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-agent-passphrase": passphrase.trim(),
+        },
+        body: JSON.stringify({
+          instruction: instruction.trim(),
+          currentPortfolio: portfolio,
+        }),
+      });
+      const data = (await res.json().catch(() => null)) as {
+        error?: string;
+        patch?: PortfolioPatch;
+        updatedPortfolio?: PortfolioData;
+        issues?: ValidationIssue[];
+        engine?: string;
+        model?: string;
+      } | null;
+
+      if (!res.ok || !data?.patch || !data?.updatedPortfolio) {
+        setError(data?.error || `Backend propose failed (${res.status}).`);
+        return;
+      }
+
+      setProposedPatch(data.patch);
+      setProposedData(data.updatedPortfolio);
+      setIssues(data.issues ?? validatePortfolio(data.updatedPortfolio));
+      setEngineUsed(data.model ? `${data.engine} (${data.model})` : data.engine ?? "backend");
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Could not reach /api/content-agent/propose.",
+      );
+    } finally {
+      setIsProposing(false);
+    }
+  }
+
+  function handleApplyLivePreview() {
+    if (!proposedData) return;
+    applyDraft(proposedData);
+    setPreviewApplied(true);
+    setError(null);
+  }
+
+  async function handleOpenPr() {
+    if (!proposedPatch) return;
+    setError(null);
+    setPrResult(null);
+
+    if (errorCount > 0) {
+      setError("Resolve validation errors before opening a Pull Request.");
+      return;
+    }
+    if (!passphrase.trim()) {
+      setError("Enter your owner passphrase to open a GitHub PR.");
+      return;
+    }
+
+    setIsApplyingPr(true);
+    try {
+      const res = await fetch(`${apiBase}/api/content-agent/apply`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-agent-passphrase": passphrase.trim(),
+        },
+        body: JSON.stringify({
+          patch: proposedPatch,
+          currentPortfolio: portfolio,
+        }),
+      });
+      const data = (await res.json().catch(() => null)) as {
+        error?: string;
+        prUrl?: string;
+        prNumber?: number;
+        branch?: string;
+      } | null;
+
+      if (!res.ok || !data?.prUrl || !data?.prNumber || !data?.branch) {
+        setError(data?.error || `PR creation failed (${res.status}).`);
+        return;
+      }
+
+      setPrResult({
+        prUrl: data.prUrl,
+        prNumber: data.prNumber,
+        branch: data.branch,
+      });
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Could not reach /api/content-agent/apply.",
+      );
+    } finally {
+      setIsApplyingPr(false);
+    }
+  }
+
+  return (
+    <div className={embedded ? "space-y-6" : "flex h-full flex-col"}>
+      <div
+        className={`flex items-start justify-between gap-3 ${
+          embedded ? "" : "border-b border-[var(--border)] px-5 py-4"
+        }`}
+      >
+        <div>
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-lg font-extrabold tracking-tight text-[var(--fg)]">
+              Site Content &amp; CV Sync Agent
+            </h2>
+            {isDraftActive && (
+              <span className="rounded-full border border-[var(--amber)]/40 bg-[var(--amber-soft)] px-2 py-0.5 font-mono text-[10px] font-semibold text-[var(--amber)]">
+                Draft Active
+              </span>
+            )}
+          </div>
+          <p className="mt-1 text-xs text-[var(--fg-muted)]">
+            Describe a plain-English update, preview it live right on the site,
+            check for date/duplicate conflicts, then approve to open a GitHub PR.
+          </p>
+        </div>
+
+        {onClose && (
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close Content Agent"
+            className="cursor-pointer rounded-lg border border-[var(--border)] px-2.5 py-1 text-xs font-medium text-[var(--fg-muted)] hover:border-[var(--border-strong)] hover:text-[var(--fg)]"
+          >
+            Close
+          </button>
+        )}
+      </div>
+
+      <div
+        className={`space-y-5 ${
+          embedded ? "" : "flex-1 overflow-y-auto px-5 py-4"
+        }`}
+      >
+        {/* Readiness Status Badges */}
+        <div className="flex flex-wrap items-center gap-2 font-mono text-[10.5px]">
+          <span className="rounded-full border border-[var(--emerald)]/40 bg-[var(--emerald-soft)] px-2.5 py-0.5 text-[var(--emerald)]">
+            Live Preview: Ready
+          </span>
+          <span
+            className={`rounded-full border px-2.5 py-0.5 ${
+              status?.llmProvider === "gemini"
+                ? "border-[var(--cyan)]/40 bg-[var(--cyan-soft)] text-[var(--cyan)]"
+                : "border-[var(--border)] bg-[var(--bg-subtle)] text-[var(--fg-muted)]"
+            }`}
+          >
+            LLM: {status?.llmProvider === "gemini" ? "Gemini API" : "Local Fallback"}
+          </span>
+          <span
+            className={`rounded-full border px-2.5 py-0.5 ${
+              status?.githubReady
+                ? "border-[var(--violet)]/40 bg-[var(--violet-soft)] text-[var(--violet)]"
+                : "border-[var(--border)] bg-[var(--bg-subtle)] text-[var(--fg-muted)]"
+            }`}
+          >
+            GitHub PR: {status?.githubReady ? "Connected" : "Needs GITHUB_TOKEN"}
+          </span>
+        </div>
+
+        {/* Instruction Input */}
+        <div className="space-y-2">
+          <label
+            htmlFor="agent-instruction"
+            className="block font-mono text-[11px] font-semibold uppercase tracking-wider text-[var(--cyan)]"
+          >
+            1. Plain-English Update
+          </label>
+          <textarea
+            id="agent-instruction"
+            rows={3}
+            value={instruction}
+            onChange={(e) => setInstruction(e.target.value)}
+            placeholder='e.g. "Update my Zscaler role to Principal Frontend Engineer"'
+            className="w-full rounded-xl border border-[var(--border)] bg-[var(--bg)]/80 px-3.5 py-2.5 text-sm text-[var(--fg)] placeholder:text-[var(--fg-subtle)] focus:border-[var(--violet)] focus:outline-none"
+          />
+
+          <div className="flex flex-wrap gap-1.5">
+            {EXAMPLE_PROMPTS.map((sample) => (
+              <button
+                key={sample}
+                type="button"
+                onClick={() => setInstruction(sample)}
+                className="cursor-pointer rounded-lg border border-[var(--border)] bg-[var(--bg-subtle)] px-2.5 py-1 text-left text-[11px] text-[var(--fg-muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--fg)]"
+              >
+                {sample.length > 42 ? `${sample.slice(0, 42)}…` : sample}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Owner Passphrase (in-memory only) */}
+        <div className="space-y-1.5">
+          <label
+            htmlFor="agent-passphrase"
+            className="block font-mono text-[11px] font-semibold uppercase tracking-wider text-[var(--fg-muted)]"
+          >
+            Owner Passphrase{" "}
+            <span className="font-normal normal-case text-[var(--fg-subtle)]">
+              (required only for Gemini backend &amp; GitHub PRs; never saved)
+            </span>
+          </label>
+          <input
+            id="agent-passphrase"
+            type="password"
+            value={passphrase}
+            onChange={(e) => setPassphrase(e.target.value)}
+            placeholder="Matches AGENT_PASSPHRASE env var on Vercel"
+            autoComplete="off"
+            className="w-full rounded-xl border border-[var(--border)] bg-[var(--bg)]/80 px-3.5 py-2 text-sm text-[var(--fg)] placeholder:text-[var(--fg-subtle)] focus:border-[var(--violet)] focus:outline-none"
+          />
+        </div>
+
+        {/* Propose Actions */}
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            onClick={runLocalPreview}
+            className="cursor-pointer rounded-xl bg-[var(--cta-bg)] px-4 py-2 text-xs font-semibold text-[var(--cta-fg)] hover:bg-[var(--cta-bg-hover)]"
+          >
+            Instant Local Preview
+          </button>
+          <button
+            type="button"
+            onClick={() => void runBackendPropose()}
+            disabled={isProposing}
+            className="cursor-pointer rounded-xl border border-[var(--border-strong)] bg-[var(--violet-soft)] px-4 py-2 text-xs font-semibold text-[var(--fg)] hover:bg-[var(--violet)]/25 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {isProposing ? "Proposing…" : "Propose with Backend Agent"}
+          </button>
+          <Link
+            href="/cv"
+            className="rounded-xl border border-[var(--border)] bg-[var(--bg-subtle)] px-3.5 py-2 text-xs font-medium text-[var(--fg-muted)] hover:border-[var(--border-strong)] hover:text-[var(--fg)]"
+          >
+            Preview / Print CV
+          </Link>
+        </div>
+
+        {error && (
+          <div
+            role="alert"
+            className="rounded-xl border border-rose-500/40 bg-rose-500/10 p-3 text-xs text-rose-200"
+          >
+            {error}
+          </div>
+        )}
+
+        {/* Proposed Patch Review */}
+        {proposedPatch && (
+          <div className="space-y-3 rounded-2xl border border-[var(--border-strong)] bg-[var(--bg)]/70 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="font-mono text-[10px] uppercase tracking-wider text-[var(--cyan)]">
+                  2. Review Proposed Patch
+                </p>
+                <p className="mt-0.5 text-sm font-semibold text-[var(--fg)]">
+                  {proposedPatch.summary}
+                </p>
+              </div>
+              {engineUsed && (
+                <span className="rounded-md border border-[var(--border)] px-2 py-0.5 font-mono text-[10px] text-[var(--fg-subtle)]">
+                  {engineUsed}
+                </span>
+              )}
+            </div>
+
+            <pre className="max-h-48 overflow-auto rounded-xl border border-[var(--border)] bg-[var(--code-bg)] p-3 font-mono text-[11px] text-[var(--code-fg)]">
+              <code>{JSON.stringify(proposedPatch.operations, null, 2)}</code>
+            </pre>
+
+            <div className="flex flex-wrap items-center gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={handleApplyLivePreview}
+                className="cursor-pointer rounded-xl bg-[var(--emerald)]/90 px-4 py-2 text-xs font-bold text-[#052319] hover:bg-[var(--emerald)]"
+              >
+                {previewApplied ? "Live Preview Updated ✓" : "Apply Live Preview"}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => void handleOpenPr()}
+                disabled={isApplyingPr || errorCount > 0}
+                className="cursor-pointer rounded-xl bg-[var(--cta-bg)] px-4 py-2 text-xs font-semibold text-[var(--cta-fg)] hover:bg-[var(--cta-bg-hover)] disabled:cursor-not-allowed disabled:opacity-45"
+              >
+                {isApplyingPr ? "Opening PR…" : "Approve & Open PR"}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {prResult && (
+          <div
+            role="status"
+            className="space-y-1 rounded-xl border border-[var(--emerald)]/40 bg-[var(--emerald-soft)] p-3.5 text-xs text-[var(--fg)]"
+          >
+            <p className="font-semibold text-[var(--emerald)]">
+              Pull Request #{prResult.prNumber} opened!
+            </p>
+            <p className="font-mono text-[11px] text-[var(--fg-muted)]">
+              Branch: {prResult.branch}
+            </p>
+            <a
+              href={prResult.prUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-block font-mono text-[11px] text-[var(--cyan)] hover:underline"
+            >
+              {prResult.prUrl}
+            </a>
+          </div>
+        )}
+
+        {/* Deterministic Conflict & Validation Report */}
+        <div className="space-y-2 rounded-2xl border border-[var(--border)] bg-[var(--bg-subtle)] p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="font-mono text-[11px] font-semibold uppercase tracking-wider text-[var(--fg-muted)]">
+              Conflict &amp; Validation Check
+            </p>
+            <div className="flex items-center gap-2 font-mono text-[10.5px]">
+              <span
+                className={
+                  errorCount > 0 ? "text-rose-400" : "text-[var(--emerald)]"
+                }
+              >
+                {errorCount} errors
+              </span>
+              <span className="text-[var(--fg-subtle)]">·</span>
+              <span
+                className={
+                  warningCount > 0
+                    ? "text-[var(--amber)]"
+                    : "text-[var(--emerald)]"
+                }
+              >
+                {warningCount} warnings
+              </span>
+            </div>
+          </div>
+
+          {issues.length === 0 ? (
+            <p className="text-xs text-[var(--emerald)]">
+              No duplicate entries, inverted dates, or conflicts detected.
+            </p>
+          ) : (
+            <ul className="space-y-1.5 text-xs">
+              {issues.map((issue, idx) => (
+                <li
+                  key={`${issue.code}-${issue.field}-${idx}`}
+                  className={`rounded-lg border px-3 py-2 ${
+                    issue.severity === "error"
+                      ? "border-rose-500/40 bg-rose-500/10 text-rose-200"
+                      : "border-[var(--amber)]/35 bg-[var(--amber-soft)] text-[var(--amber)]"
+                  }`}
+                >
+                  <span className="font-mono text-[10px] font-bold uppercase">
+                    [{issue.severity}]
+                  </span>{" "}
+                  {issue.message}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+
+        {isDraftActive && (
+          <div className="flex items-center justify-between gap-3 rounded-xl border border-[var(--amber)]/35 bg-[var(--amber-soft)] px-3.5 py-2.5 text-xs">
+            <span className="text-[var(--amber)]">
+              You are viewing a local runtime draft stored in your browser.
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                discardDraft();
+                setPreviewApplied(false);
+              }}
+              className="shrink-0 cursor-pointer rounded-lg border border-rose-500/40 px-2.5 py-1 font-semibold text-rose-300 hover:bg-rose-500/10"
+            >
+              Reset to Repo Data
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function ContentAgentDrawer({ onClose }: { onClose: () => void }) {
+  return (
+    <div
+      className="print:hidden fixed inset-0 z-50 flex justify-end bg-black/55 backdrop-blur-sm"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Site Content and CV Sync Agent"
+    >
+      <button
+        type="button"
+        aria-label="Close drawer backdrop"
+        onClick={onClose}
+        className="flex-1 cursor-default"
+      />
+      <div className="relative h-full w-full max-w-xl border-l border-[var(--border-strong)] bg-[var(--bg)] shadow-2xl">
+        <ContentAgentPanel onClose={onClose} />
+      </div>
+    </div>
+  );
+}

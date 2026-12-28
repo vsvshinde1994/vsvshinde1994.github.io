@@ -1,0 +1,70 @@
+name: Rebuild CV PDF
+
+on:
+  pull_request:
+    paths:
+      - "src/data/portfolio.ts"
+      - "src/app/cv/**"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  rebuild-cv:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout PR branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.head_ref || github.ref_name }}
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build app
+        run: npm run build
+
+      - name: Install Playwright & Chromium (temporary)
+        run: npm install --no-save playwright && npx playwright install --with-deps chromium
+
+      - name: Render /cv to PDF
+        run: |
+          npx next start -p 3100 > /tmp/next-cv.log 2>&1 &
+          SERVER_PID=$!
+          for i in $(seq 1 30); do
+            if curl -fsS http://localhost:3100/cv/ > /dev/null 2>&1; then break; fi
+            sleep 1
+          done
+          node --input-type=module -e '
+            import { chromium } from "playwright";
+            const browser = await chromium.launch();
+            const page = await browser.newPage();
+            await page.goto("http://localhost:3100/cv/", { waitUntil: "networkidle" });
+            await page.pdf({
+              path: "public/Vishal_Shinde_Resume.pdf",
+              format: "A4",
+              printBackground: true,
+              margin: { top: "12mm", right: "12mm", bottom: "12mm", left: "12mm" },
+            });
+            await browser.close();
+          '
+          kill $SERVER_PID 2>/dev/null || true
+
+      - name: Commit updated PDF if changed
+        run: |
+          if [ -n "$(git status --porcelain public/Vishal_Shinde_Resume.pdf)" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add public/Vishal_Shinde_Resume.pdf
+            git commit -m "chore: rebuild Vishal_Shinde_Resume.pdf from updated portfolio data"
+            git push
+          else
+            echo "PDF is already up to date."
+          fi
