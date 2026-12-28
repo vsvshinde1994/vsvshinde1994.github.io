@@ -2,8 +2,8 @@ import { portfolio as basePortfolio, type PortfolioData } from "@/data/portfolio
 import { applyPortfolioPatch, validatePortfolio } from "@/lib/contentAgent";
 import {
   proposePortfolioPatch,
-  verifyOwnerPassphrase,
 } from "@/lib/contentAgentServer";
+import { verifyAgentRequest } from "@/lib/contentAgentAuth";
 
 export const runtime = "nodejs";
 
@@ -30,7 +30,7 @@ export async function OPTIONS(request: Request) {
 
 export async function POST(request: Request) {
   const headers = corsHeaders(request);
-  const auth = verifyOwnerPassphrase(request.headers.get("x-agent-passphrase"));
+  const auth = verifyAgentRequest(request);
   if (!auth.ok) {
     return Response.json({ error: auth.error }, { status: auth.status, headers });
   }

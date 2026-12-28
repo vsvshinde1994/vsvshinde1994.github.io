@@ -316,6 +316,11 @@ export function getAgentServerStatus() {
     codeAgentReady: Boolean(
       process.env.GEMINI_API_KEY?.trim() && process.env.GITHUB_TOKEN?.trim(),
     ),
+    oauthReady: Boolean(
+      process.env.GITHUB_CLIENT_ID?.trim() &&
+        process.env.GITHUB_CLIENT_SECRET?.trim() &&
+        process.env.SESSION_SECRET?.trim(),
+    ),
     repo:
       process.env.GITHUB_REPO?.trim() || "vsvshinde1994/vsvshinde1994.github.io",
   };

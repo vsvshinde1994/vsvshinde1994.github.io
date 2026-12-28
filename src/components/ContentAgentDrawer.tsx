@@ -57,7 +57,14 @@ interface AgentStatus {
   llmProvider: "gemini" | "fallback";
   githubReady: boolean;
   codeAgentReady?: boolean;
+  oauthReady?: boolean;
   repo: string;
+}
+
+interface AuthSessionState {
+  authenticated: boolean;
+  login: string | null;
+  oauthConfigured: boolean;
 }
 
 const EXAMPLE_PROMPTS = [
@@ -126,6 +133,7 @@ export function ContentAgentPanel({
     () => "",
   );
   const [status, setStatus] = useState<AgentStatus | null>(null);
+  const [authSession, setAuthSession] = useState<AuthSessionState | null>(null);
   const [isProposing, setIsProposing] = useState(false);
   const [isApplyingPr, setIsApplyingPr] = useState(false);
   const [isListening, setIsListening] = useState(false);
@@ -164,10 +172,32 @@ export function ContentAgentPanel({
       .catch(() => {
         if (!cancelled) setStatus(null);
       });
+    fetch(`${apiBase}/api/auth/me`, { credentials: "include" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: AuthSessionState | null) => {
+        if (!cancelled && data) setAuthSession(data);
+      })
+      .catch(() => {
+        if (!cancelled) setAuthSession(null);
+      });
     return () => {
       cancelled = true;
     };
   }, [apiBase]);
+
+  async function handleSignOut() {
+    try {
+      await fetch(`${apiBase}/api/auth/logout`, {
+        method: "POST",
+        credentials: "include",
+      });
+      setAuthSession((prev) =>
+        prev ? { ...prev, authenticated: false, login: null } : null,
+      );
+    } catch {
+      // Ignore network errors on sign out
+    }
+  }
 
   const errorCount = issues.filter((i) => i.severity === "error").length;
   const warningCount = issues.filter((i) => i.severity === "warning").length;
@@ -254,9 +284,21 @@ export function ContentAgentPanel({
       setError("Enter a plain-English update instruction first.");
       return;
     }
-    if (!passphrase.trim()) {
-      setError("Enter your owner passphrase to call the backend agent.");
+    const hasAuth = authSession?.authenticated || Boolean(passphrase.trim());
+    if (!hasAuth) {
+      setError(
+        authSession?.oauthConfigured
+          ? "Please click Sign in with GitHub first."
+          : "Enter your owner passphrase to call the backend agent.",
+      );
       return;
+    }
+
+    const reqHeaders: Record<string, string> = {
+      "Content-Type": "application/json",
+    };
+    if (passphrase.trim()) {
+      reqHeaders["x-agent-passphrase"] = passphrase.trim();
     }
 
     setIsProposing(true);
@@ -264,10 +306,8 @@ export function ContentAgentPanel({
       if (mode === "code") {
         const res = await fetch(`${apiBase}/api/content-agent/code-propose`, {
           method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "x-agent-passphrase": passphrase.trim(),
-          },
+          credentials: "include",
+          headers: reqHeaders,
           body: JSON.stringify({
             instruction: instruction.trim(),
           }),
@@ -293,10 +333,8 @@ export function ContentAgentPanel({
 
       const res = await fetch(`${apiBase}/api/content-agent/propose`, {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "x-agent-passphrase": passphrase.trim(),
-        },
+        credentials: "include",
+        headers: reqHeaders,
         body: JSON.stringify({
           instruction: instruction.trim(),
           currentPortfolio: portfolio,
@@ -336,19 +374,29 @@ export function ContentAgentPanel({
     setError(null);
     setPrResult(null);
 
-    if (!passphrase.trim()) {
-      setError("Enter your owner passphrase to open a GitHub PR.");
+    const hasAuth = authSession?.authenticated || Boolean(passphrase.trim());
+    if (!hasAuth) {
+      setError(
+        authSession?.oauthConfigured
+          ? "Please click Sign in with GitHub first."
+          : "Enter your owner passphrase to open a GitHub PR.",
+      );
       return;
+    }
+
+    const reqHeaders: Record<string, string> = {
+      "Content-Type": "application/json",
+    };
+    if (passphrase.trim()) {
+      reqHeaders["x-agent-passphrase"] = passphrase.trim();
     }
 
     setIsApplyingPr(true);
     try {
       const res = await fetch(`${apiBase}/api/content-agent/code-apply`, {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "x-agent-passphrase": passphrase.trim(),
-        },
+        credentials: "include",
+        headers: reqHeaders,
         body: JSON.stringify({
           summary: codeProposal.summary,
           explanation: codeProposal.explanation,
@@ -404,19 +452,29 @@ export function ContentAgentPanel({
       setError("Resolve validation errors before opening a Pull Request.");
       return;
     }
-    if (!passphrase.trim()) {
-      setError("Enter your owner passphrase to open a GitHub PR.");
+    const hasAuth = authSession?.authenticated || Boolean(passphrase.trim());
+    if (!hasAuth) {
+      setError(
+        authSession?.oauthConfigured
+          ? "Please click Sign in with GitHub first."
+          : "Enter your owner passphrase to open a GitHub PR.",
+      );
       return;
+    }
+
+    const reqHeaders: Record<string, string> = {
+      "Content-Type": "application/json",
+    };
+    if (passphrase.trim()) {
+      reqHeaders["x-agent-passphrase"] = passphrase.trim();
     }
 
     setIsApplyingPr(true);
     try {
       const res = await fetch(`${apiBase}/api/content-agent/apply`, {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "x-agent-passphrase": passphrase.trim(),
-        },
+        credentials: "include",
+        headers: reqHeaders,
         body: JSON.stringify({
           patch: proposedPatch,
           currentPortfolio: portfolio,
@@ -616,38 +674,70 @@ export function ContentAgentPanel({
           </div>
         </div>
 
-        {/* Owner Passphrase (tab-scoped sessionStorage only) */}
-        <div className="space-y-1.5">
-          <div className="flex items-center justify-between gap-2">
-            <label
-              htmlFor="agent-passphrase"
-              className="block font-mono text-[11px] font-semibold uppercase tracking-wider text-[var(--fg-muted)]"
+        {/* Owner Auth: GitHub OAuth session when signed in, or Sign in / Passphrase fallback */}
+        {authSession?.authenticated ? (
+          <div className="flex items-center justify-between gap-2 rounded-xl border border-[var(--emerald)]/40 bg-[var(--emerald-soft)] px-3.5 py-2.5 text-xs">
+            <span className="font-mono font-semibold text-[var(--emerald)]">
+              Signed in via GitHub as @{authSession.login}
+            </span>
+            <button
+              type="button"
+              onClick={() => void handleSignOut()}
+              className="cursor-pointer rounded-lg border border-[var(--border)] px-2.5 py-1 font-mono text-[10.5px] text-[var(--fg-muted)] hover:text-[var(--fg)]"
             >
-              Owner Passphrase{" "}
-              <span className="font-normal normal-case text-[var(--fg-subtle)]">
-                (kept in this tab only; clears on tab close)
-              </span>
-            </label>
-            {passphrase && (
-              <button
-                type="button"
-                onClick={() => updatePassphrase("")}
-                className="cursor-pointer font-mono text-[10px] text-[var(--fg-subtle)] hover:text-rose-300"
-              >
-                Clear
-              </button>
-            )}
+              Sign out
+            </button>
           </div>
-          <input
-            id="agent-passphrase"
-            type="password"
-            value={passphrase}
-            onChange={(e) => updatePassphrase(e.target.value)}
-            placeholder="Matches AGENT_PASSPHRASE env var on Vercel"
-            autoComplete="off"
-            className="w-full rounded-xl border border-[var(--border)] bg-[var(--bg)]/80 px-3.5 py-2 text-sm text-[var(--fg)] placeholder:text-[var(--fg-subtle)] focus:border-[var(--violet)] focus:outline-none"
-          />
-        </div>
+        ) : authSession?.oauthConfigured ? (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-subtle)] px-3.5 py-3">
+            <div>
+              <p className="font-mono text-[11px] font-semibold uppercase tracking-wider text-[var(--fg)]">
+                Owner Authentication
+              </p>
+              <p className="text-[11px] text-[var(--fg-muted)]">
+                Sign in with your GitHub account—no passphrase required.
+              </p>
+            </div>
+            <a
+              href={`${apiBase}/api/auth/github`}
+              className="inline-flex items-center gap-2 rounded-xl bg-[var(--cta-bg)] px-4 py-2 text-xs font-semibold text-[var(--cta-fg)] hover:bg-[var(--cta-bg-hover)]"
+            >
+              Sign in with GitHub
+            </a>
+          </div>
+        ) : (
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <label
+                htmlFor="agent-passphrase"
+                className="block font-mono text-[11px] font-semibold uppercase tracking-wider text-[var(--fg-muted)]"
+              >
+                Owner Passphrase{" "}
+                <span className="font-normal normal-case text-[var(--fg-subtle)]">
+                  (kept in this tab only; or configure GitHub OAuth)
+                </span>
+              </label>
+              {passphrase && (
+                <button
+                  type="button"
+                  onClick={() => updatePassphrase("")}
+                  className="cursor-pointer font-mono text-[10px] text-[var(--fg-subtle)] hover:text-rose-300"
+                >
+                  Clear
+                </button>
+              )}
+            </div>
+            <input
+              id="agent-passphrase"
+              type="password"
+              value={passphrase}
+              onChange={(e) => updatePassphrase(e.target.value)}
+              placeholder="Matches AGENT_PASSPHRASE env var on Vercel"
+              autoComplete="off"
+              className="w-full rounded-xl border border-[var(--border)] bg-[var(--bg)]/80 px-3.5 py-2 text-sm text-[var(--fg)] placeholder:text-[var(--fg-subtle)] focus:border-[var(--violet)] focus:outline-none"
+            />
+          </div>
+        )}
 
         {/* Propose Actions */}
         <div className="flex flex-wrap items-center gap-2.5">
