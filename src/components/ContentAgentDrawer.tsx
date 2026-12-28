@@ -1,17 +1,41 @@
 "use client";
 
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import type { PortfolioData } from "@/data/portfolio";
 import {
   applyPortfolioPatch,
   getAgentApiBaseUrl,
-  parseLocalInstruction,
   validatePortfolio,
   type PortfolioPatch,
   type ValidationIssue,
 } from "@/lib/contentAgent";
 import { usePortfolio } from "@/components/PortfolioPreviewProvider";
+
+interface BrowserSpeechRecognition {
+  continuous: boolean;
+  interimResults: boolean;
+  lang: string;
+  onresult: ((event: {
+    resultIndex: number;
+    results: ArrayLike<{ isFinal: boolean; 0: { transcript: string } }>;
+  }) => void) | null;
+  onerror: ((event: { error: string }) => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+}
+
+type SpeechRecognitionCtor = new () => BrowserSpeechRecognition;
+
+function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
+  if (typeof window === "undefined") return null;
+  const w = window as unknown as {
+    SpeechRecognition?: SpeechRecognitionCtor;
+    webkitSpeechRecognition?: SpeechRecognitionCtor;
+  };
+  return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
+}
 
 interface AgentStatus {
   configured: boolean;
@@ -81,6 +105,9 @@ export function ContentAgentPanel({
   const [status, setStatus] = useState<AgentStatus | null>(null);
   const [isProposing, setIsProposing] = useState(false);
   const [isApplyingPr, setIsApplyingPr] = useState(false);
+  const [isListening, setIsListening] = useState(false);
+  const recognitionRef = useRef<BrowserSpeechRecognition | null>(null);
+  const baseInstructionRef = useRef("");
   const [error, setError] = useState<string | null>(null);
   const [engineUsed, setEngineUsed] = useState<string | null>(null);
 
@@ -120,26 +147,74 @@ export function ContentAgentPanel({
   const errorCount = issues.filter((i) => i.severity === "error").length;
   const warningCount = issues.filter((i) => i.severity === "warning").length;
 
-  function runLocalPreview() {
-    setError(null);
-    setPrResult(null);
-    setPreviewApplied(false);
+  useEffect(() => {
+    return () => {
+      recognitionRef.current?.stop();
+      recognitionRef.current = null;
+    };
+  }, []);
 
-    const parsed = parseLocalInstruction(instruction, portfolio);
-    if (!parsed) {
+  function toggleVoiceMode() {
+    if (isListening) {
+      recognitionRef.current?.stop();
+      setIsListening(false);
+      return;
+    }
+
+    const Ctor = getSpeechRecognitionCtor();
+    if (!Ctor) {
       setError(
-        'Could not match a built-in pattern. Try "Update my headline to ...", "Update my Zscaler role to ...", "Add skill X to Frontend Core", or "Add project Title: description" — or use Propose with Backend Agent once GEMINI_API_KEY is configured.',
+        "Voice mode is not supported in this browser. Try Chrome or Edge.",
       );
       return;
     }
 
-    const updated = applyPortfolioPatch(portfolio, parsed);
-    const nextIssues = validatePortfolio(updated);
+    setError(null);
+    baseInstructionRef.current = instruction.trim();
 
-    setProposedPatch(parsed);
-    setProposedData(updated);
-    setIssues(nextIssues);
-    setEngineUsed("local-browser-parser");
+    const recognition = new Ctor();
+    recognition.continuous = true;
+    recognition.interimResults = true;
+    recognition.lang = "en-US";
+
+    recognition.onresult = (event) => {
+      let finalChunk = "";
+      let interimChunk = "";
+      for (let i = event.resultIndex; i < event.results.length; i++) {
+        const transcript = event.results[i][0]?.transcript ?? "";
+        if (event.results[i].isFinal) {
+          finalChunk += `${transcript} `;
+        } else {
+          interimChunk += transcript;
+        }
+      }
+      if (finalChunk.trim()) {
+        baseInstructionRef.current = [
+          baseInstructionRef.current,
+          finalChunk.trim(),
+        ]
+          .filter(Boolean)
+          .join(" ");
+      }
+      const combined = [baseInstructionRef.current, interimChunk.trim()]
+        .filter(Boolean)
+        .join(" ");
+      setInstruction(combined);
+    };
+
+    recognition.onerror = (event) => {
+      setError(`Voice input error: ${event.error}`);
+      setIsListening(false);
+    };
+
+    recognition.onend = () => {
+      setIsListening(false);
+      recognitionRef.current = null;
+    };
+
+    recognitionRef.current = recognition;
+    recognition.start();
+    setIsListening(true);
   }
 
   async function runBackendPropose() {
@@ -324,18 +399,38 @@ export function ContentAgentPanel({
 
         {/* Instruction Input */}
         <div className="space-y-2">
-          <label
-            htmlFor="agent-instruction"
-            className="block font-mono text-[11px] font-semibold uppercase tracking-wider text-[var(--cyan)]"
-          >
-            1. Plain-English Update
-          </label>
+          <div className="flex items-center justify-between gap-2">
+            <label
+              htmlFor="agent-instruction"
+              className="block font-mono text-[11px] font-semibold uppercase tracking-wider text-[var(--cyan)]"
+            >
+              1. Plain-English Content Update
+            </label>
+            <button
+              type="button"
+              onClick={toggleVoiceMode}
+              aria-pressed={isListening}
+              className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 font-mono text-[10.5px] font-semibold transition-colors ${
+                isListening
+                  ? "border-rose-500/60 bg-rose-500/15 text-rose-300"
+                  : "border-[var(--border-strong)] bg-[var(--bg-subtle)] text-[var(--fg-muted)] hover:text-[var(--fg)]"
+              }`}
+            >
+              <span
+                className={`h-2 w-2 rounded-full ${
+                  isListening ? "animate-pulse bg-rose-400" : "bg-[var(--cyan)]"
+                }`}
+                aria-hidden="true"
+              />
+              {isListening ? "Stop Listening" : "Voice Input"}
+            </button>
+          </div>
           <textarea
             id="agent-instruction"
             rows={3}
             value={instruction}
             onChange={(e) => setInstruction(e.target.value)}
-            placeholder='e.g. "Update my Zscaler role to Principal Frontend Engineer"'
+            placeholder='e.g. "Update my Zscaler role to Principal Frontend Engineer" (or click Voice Input)'
             className="w-full rounded-xl border border-[var(--border)] bg-[var(--bg)]/80 px-3.5 py-2.5 text-sm text-[var(--fg)] placeholder:text-[var(--fg-subtle)] focus:border-[var(--violet)] focus:outline-none"
           />
 
@@ -390,16 +485,9 @@ export function ContentAgentPanel({
         <div className="flex flex-wrap items-center gap-2.5">
           <button
             type="button"
-            onClick={runLocalPreview}
-            className="cursor-pointer rounded-xl bg-[var(--cta-bg)] px-4 py-2 text-xs font-semibold text-[var(--cta-fg)] hover:bg-[var(--cta-bg-hover)]"
-          >
-            Instant Local Preview
-          </button>
-          <button
-            type="button"
             onClick={() => void runBackendPropose()}
             disabled={isProposing}
-            className="cursor-pointer rounded-xl border border-[var(--border-strong)] bg-[var(--violet-soft)] px-4 py-2 text-xs font-semibold text-[var(--fg)] hover:bg-[var(--violet)]/25 disabled:cursor-not-allowed disabled:opacity-50"
+            className="cursor-pointer rounded-xl bg-[var(--cta-bg)] px-4 py-2 text-xs font-semibold text-[var(--cta-fg)] hover:bg-[var(--cta-bg-hover)] disabled:cursor-not-allowed disabled:opacity-50"
           >
             {isProposing ? "Proposing…" : "Propose with Backend Agent"}
           </button>

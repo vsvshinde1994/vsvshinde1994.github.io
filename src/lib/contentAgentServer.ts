@@ -55,7 +55,16 @@ export interface ProposalResult {
 }
 
 const SYSTEM_PROMPT = `You are a structured Portfolio Content Sync Agent.
-Convert the user's plain-English edit request into a JSON object matching:
+You ONLY edit portfolio CONTENT data stored in src/data/portfolio.ts (profile text, metrics, experience, projects, skills, education, footerNote).
+You CANNOT modify React components, CSS, styling, layout, overlays, buttons, authentication, storage, voice features, or application code.
+
+If the user's request asks to change UI, layout, styling, colors, overlays, buttons, modals, components, authentication/passphrase storage, features (e.g. voice mode), APIs, or code — DO NOT rewrite siteDescription or targetRoles to pretend the feature exists. Instead, return ONLY:
+{
+  "unsupported": true,
+  "reason": "Short clear explanation that this agent only edits portfolio content in src/data/portfolio.ts, not UI or application code."
+}
+
+Otherwise, convert the user's plain-English content edit request into a JSON object matching:
 {
   "summary": "Short human-readable description of the change",
   "operations": [ ... ]
@@ -143,6 +152,19 @@ export async function proposePortfolioPatch(
     parsed = JSON.parse(rawText);
   } catch {
     throw new Error("Gemini API returned invalid JSON.");
+  }
+
+  if (
+    parsed &&
+    typeof parsed === "object" &&
+    (parsed as Record<string, unknown>).unsupported === true
+  ) {
+    const reason = (parsed as Record<string, unknown>).reason;
+    throw new Error(
+      typeof reason === "string" && reason.trim()
+        ? reason.trim()
+        : "This agent only edits portfolio content in src/data/portfolio.ts, not UI or application code.",
+    );
   }
 
   if (!isValidPortfolioPatch(parsed)) {
