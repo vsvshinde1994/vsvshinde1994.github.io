@@ -81,7 +81,7 @@ export async function proposePortfolioPatch(
   currentPortfolio: PortfolioData,
 ): Promise<ProposalResult> {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
-  const model = process.env.GEMINI_MODEL?.trim() || "gemini-2.5-flash";
+  const model = process.env.GEMINI_MODEL?.trim() || "gemini-3.5-flash-lite";
 
   if (!apiKey) {
     const localPatch = parseLocalInstruction(instruction, currentPortfolio);
