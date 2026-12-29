@@ -96,3 +96,4 @@ jobs:
             Only report concrete, verified issues in the diff. If no issues are found, state that clearly.
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GEMINI_CLI_TRUST_WORKSPACE: "true"
