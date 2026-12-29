@@ -574,10 +574,10 @@ export function ContentAgentPanel({
   }
 
   return (
-    <div className={embedded ? "space-y-6" : "flex h-full flex-col"}>
+    <div className={embedded ? "space-y-6" : "flex h-full flex-col bg-[#0b1329] text-[var(--fg)]"}>
       <div
         className={`flex items-start justify-between gap-3 ${
-          embedded ? "" : "border-b border-[var(--border)] px-5 py-4"
+          embedded ? "" : "border-b border-[var(--border)] bg-[#0f172a] px-5 py-4"
         }`}
       >
         <div>
@@ -612,7 +612,7 @@ export function ContentAgentPanel({
 
       <div
         className={`space-y-5 ${
-          embedded ? "" : "flex-1 overflow-y-auto px-5 py-4"
+          embedded ? "" : "flex-1 overflow-y-auto bg-[#0a0f1d] px-5 py-4"
         }`}
       >
         {/* Readiness Status Badges */}
@@ -683,7 +683,7 @@ export function ContentAgentPanel({
             value={instruction}
             onChange={(e) => setInstruction(e.target.value)}
             placeholder='e.g. "Update my Zscaler role to Principal Engineer" or "Add a hover glow to skill pills" — auto-routes to content or code PR'
-            className="w-full rounded-xl border border-[var(--border)] bg-[var(--bg)]/80 px-3.5 py-2.5 text-sm text-[var(--fg)] placeholder:text-[var(--fg-subtle)] focus:border-[var(--violet)] focus:outline-none"
+            className="w-full rounded-xl border border-[var(--border)] bg-[#0f172a] px-3.5 py-2.5 text-sm text-[var(--fg)] placeholder:text-[var(--fg-subtle)] focus:border-[var(--violet)] focus:outline-none"
           />
 
           <div className="flex flex-wrap gap-1.5">
@@ -692,7 +692,7 @@ export function ContentAgentPanel({
                 key={sample}
                 type="button"
                 onClick={() => setInstruction(sample)}
-                className="cursor-pointer rounded-lg border border-[var(--border)] bg-[var(--bg-subtle)] px-2.5 py-1 text-left text-[11px] text-[var(--fg-muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--fg)]"
+                className="cursor-pointer rounded-lg border border-[var(--border)] bg-[#111c36] px-2.5 py-1 text-left text-[11px] text-[var(--fg-muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--fg)]"
               >
                 {sample.length > 42 ? `${sample.slice(0, 42)}…` : sample}
               </button>
@@ -715,7 +715,7 @@ export function ContentAgentPanel({
             </button>
           </div>
         ) : authSession?.oauthConfigured ? (
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-subtle)] px-3.5 py-3">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--border-strong)] bg-[#0f172a] px-3.5 py-3">
             <div>
               <p className="font-mono text-[11px] font-semibold uppercase tracking-wider text-[var(--fg)]">
                 Owner Authentication
@@ -760,7 +760,7 @@ export function ContentAgentPanel({
               onChange={(e) => updatePassphrase(e.target.value)}
               placeholder="Matches AGENT_PASSPHRASE env var on Vercel"
               autoComplete="off"
-              className="w-full rounded-xl border border-[var(--border)] bg-[var(--bg)]/80 px-3.5 py-2 text-sm text-[var(--fg)] placeholder:text-[var(--fg-subtle)] focus:border-[var(--violet)] focus:outline-none"
+              className="w-full rounded-xl border border-[var(--border)] bg-[#0f172a] px-3.5 py-2 text-sm text-[var(--fg)] placeholder:text-[var(--fg-subtle)] focus:border-[var(--violet)] focus:outline-none"
             />
           </div>
         )}
@@ -781,7 +781,7 @@ export function ContentAgentPanel({
           </button>
           <Link
             href="/cv"
-            className="rounded-xl border border-[var(--border)] bg-[var(--bg-subtle)] px-3.5 py-2 text-xs font-medium text-[var(--fg-muted)] hover:border-[var(--border-strong)] hover:text-[var(--fg)]"
+            className="rounded-xl border border-[var(--border)] bg-[#0f172a] px-3.5 py-2 text-xs font-medium text-[var(--fg-muted)] hover:border-[var(--border-strong)] hover:text-[var(--fg)]"
           >
             Preview / Print CV
           </Link>
@@ -798,7 +798,7 @@ export function ContentAgentPanel({
 
         {/* Code / UI Proposal Review */}
         {codeProposal && (
-          <div className="space-y-3 rounded-2xl border border-[var(--border-strong)] bg-[var(--bg)]/70 p-4">
+          <div className="space-y-3 rounded-2xl border border-[var(--border-strong)] bg-[#0f172a] p-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <p className="font-mono text-[10px] uppercase tracking-wider text-[var(--cyan)]">
@@ -864,7 +864,7 @@ export function ContentAgentPanel({
 
         {/* Proposed Patch Review */}
         {proposedPatch && (
-          <div className="space-y-3 rounded-2xl border border-[var(--border-strong)] bg-[var(--bg)]/70 p-4">
+          <div className="space-y-3 rounded-2xl border border-[var(--border-strong)] bg-[#0f172a] p-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <p className="font-mono text-[10px] uppercase tracking-wider text-[var(--cyan)]">
@@ -983,7 +983,7 @@ export function ContentAgentPanel({
                     <button
                       type="button"
                       disabled
-                      className="cursor-not-allowed rounded-lg border border-[var(--border)] bg-[var(--bg-subtle)] px-3.5 py-1.5 text-xs font-semibold text-[var(--fg-subtle)] opacity-70"
+                      className="cursor-not-allowed rounded-lg border border-[var(--border)] bg-[#0f172a] px-3.5 py-1.5 text-xs font-semibold text-[var(--fg-subtle)] opacity-70"
                     >
                       Merge PR &amp; Deploy
                     </button>
@@ -1021,7 +1021,7 @@ export function ContentAgentPanel({
                   : "text-[var(--amber)]"
               }`}
             >
-              PR #{mergeResult.prNumber}{" "}
+              PR #{mergeResult.prNumber}{ " "}
               {mergeResult.alreadyMerged ? "was already merged" : "merged"}
               {mergeResult.mergedBy ? ` by @${mergeResult.mergedBy}` : ""}
             </p>
@@ -1047,7 +1047,7 @@ export function ContentAgentPanel({
         )}
 
         {/* Deterministic Conflict & Validation Report */}
-        <div className="space-y-2 rounded-2xl border border-[var(--border)] bg-[var(--bg-subtle)] p-4">
+        <div className="space-y-2 rounded-2xl border border-[var(--border)] bg-[#0f172a] p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="font-mono text-[11px] font-semibold uppercase tracking-wider text-[var(--fg-muted)]">
               Conflict &amp; Validation Check
@@ -1128,7 +1128,7 @@ export function ContentAgentDrawer({ onClose }: { onClose: () => void }) {
       aria-modal="false"
       aria-label="Site Content and CV Sync Agent"
     >
-      <div className="pointer-events-auto relative h-full w-full max-w-md border-l border-[var(--border-strong)] bg-[var(--bg)]/95 shadow-2xl backdrop-blur-xl">
+      <div className="pointer-events-auto relative h-full w-full max-w-md border-l border-[var(--border-strong)] bg-[#080e1e] shadow-2xl backdrop-blur-xl">
         <ContentAgentPanel onClose={onClose} />
       </div>
     </div>
