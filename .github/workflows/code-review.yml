@@ -1,0 +1,98 @@
+name: AI Code Review Agent
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: read
+  pull-requests: write
+  issues: write
+  id-token: write
+
+concurrency:
+  group: code-review-${{ github.event.pull_request.number || github.event.issue.number }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: Static Checks (Typecheck & Lint)
+    if: github.event_name == 'pull_request' && github.event.sender.type != 'Bot'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Generate Next.js route types
+        run: npx next typegen
+
+      - name: TypeScript typecheck
+        run: npx tsc --noEmit
+
+      - name: ESLint
+        run: npm run lint
+
+  ai-review:
+    name: Gemini PR Code Review
+    if: |
+      (github.event_name == 'pull_request' && github.event.sender.type != 'Bot') ||
+      (
+        github.event_name == 'issue_comment' &&
+        github.event.issue.pull_request != null &&
+        github.event.sender.type != 'Bot' &&
+        (
+          contains(github.event.comment.body, '@gemini-cli /review') ||
+          startsWith(github.event.comment.body, '/review')
+        )
+      )
+    runs-on: ubuntu-latest
+    env:
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      PR_NUMBER: ${{ github.event.pull_request.number || github.event.issue.number }}
+    steps:
+      - name: Check GEMINI_API_KEY secret
+        id: check_secret
+        run: |
+          if [ -n "$GEMINI_API_KEY" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Skipping AI PR review: add GEMINI_API_KEY in Settings -> Secrets and variables -> Actions to enable automated Gemini code reviews."
+          fi
+
+      - name: Checkout repository
+        if: steps.check_secret.outputs.configured == 'true'
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Run Gemini CLI PR Review
+        if: steps.check_secret.outputs.configured == 'true'
+        uses: google-github-actions/run-gemini-cli@v0
+        with:
+          gemini_api_key: ${{ secrets.GEMINI_API_KEY }}
+          prompt: |
+            You are a Principal Frontend & Security Engineer reviewing Pull Request #${{ env.PR_NUMBER }} in this Next.js (App Router, React 19, TypeScript strict, Tailwind v4) repository.
+
+            Run `gh pr diff ${{ env.PR_NUMBER }}` to inspect the changes, then post a concise, high-signal review comment via `gh pr comment ${{ env.PR_NUMBER }} --body "..."` covering:
+            1. **Summary** (1-2 lines of what changed)
+            2. **Findings by severity** (`CRITICAL`, `HIGH`, `MEDIUM`, `LOW`) with file paths and line references:
+               - Security: auth/OAuth cookie handling (`src/lib/contentAgentAuth.ts`), secret leaks, XSS (`dangerouslySetInnerHTML`), CSRF, SSRF, `.env*` commits
+               - Correctness: React 19 / Next.js 16 Server vs Client Component boundaries, static export compatibility (`STATIC_EXPORT=true`)
+               - Quality: TypeScript strictness, accessibility (WCAG AA, keyboard focus), performance
+            3. **Verdict**: `APPROVE`, `APPROVE WITH NITS`, or `REQUEST CHANGES`.
+
+            Only report concrete, verified issues in the diff. If no issues are found, state that clearly.
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
