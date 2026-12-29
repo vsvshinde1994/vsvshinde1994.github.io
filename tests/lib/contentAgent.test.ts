@@ -56,9 +56,16 @@ describe("parsePeriod", () => {
 });
 
 describe("validatePortfolio", () => {
-  it("reports no errors on the shipped portfolio and flags the placeholder repo URL warning", () => {
+  it("reports no errors or placeholder repo URL warnings on the shipped portfolio", () => {
     const issues = validatePortfolio(basePortfolio);
     expect(issues.filter((i) => i.severity === "error")).toEqual([]);
+    expect(issues.some((i) => i.code === "PLACEHOLDER_REPO_URL")).toBe(false);
+  });
+
+  it("flags a placeholder repo URL warning when a project links to the profile root", () => {
+    const data = cloneBase();
+    data.projects[0].githubUrl = "https://github.com/vsvshinde1994";
+    const issues = validatePortfolio(data);
     expect(issues.some((i) => i.code === "PLACEHOLDER_REPO_URL")).toBe(true);
   });
 
