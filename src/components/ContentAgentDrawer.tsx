@@ -87,6 +87,8 @@ interface PrPreviewState {
   previewUrl: string | null;
   inspectorUrl: string | null;
   description: string | null;
+  checkStatus?: "pending" | "success" | "failure" | "error";
+  checkTitle?: string;
 }
 
 function CodeFilePreview({ file }: { file: CodeFileEdit }) {
@@ -425,11 +427,10 @@ export function ContentAgentPanel({
         if (cancelled) return;
         if (data) {
           setPrPreview(data);
-          if (data.state === "ready" && data.previewUrl) return;
-          if (data.state === "error") return;
+          if (data.state === "ready" && data.previewUrl && data.checkStatus && data.checkStatus !== "pending") return;
         }
       } catch {
-        // Retry transiently while Vercel initializes the preview deployment
+        // Retry transiently while Vercel initializes the preview deployment & GitHub checks run
       }
       /* v8 ignore next -- stops after 24 polling attempts (~2 min) */
       if (!cancelled && attempts < 24) {
@@ -519,7 +520,7 @@ export function ContentAgentPanel({
           headers: reqHeaders,
           body: JSON.stringify({
             instruction: instruction.trim(),
-          }),
+          },
         });
         const codeData = (await codeRes.json().catch(() => null)) as
           | (CodeProposal & { error?: string })
@@ -1025,7 +1026,7 @@ export function ContentAgentPanel({
         {prResult && (
           <div
             role="status"
-            className="space-y-2.5 rounded-xl border border-[var(--emerald)]/40 bg-[var(--emerald-soft)] p-3.5 text-xs text-[var(--fg)]"
+            className="space-y-3 rounded-xl border border-[var(--emerald)]/40 bg-[var(--emerald-soft)] p-3.5 text-xs text-[var(--fg)]"
           >
             <div className="space-y-1">
               <p className="font-semibold text-[var(--emerald)]">
@@ -1044,39 +1045,70 @@ export function ContentAgentPanel({
               </a>
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--border)] bg-[var(--bg)]/60 px-3 py-2">
-              {prPreview?.state === "ready" && prPreview.previewUrl ? (
-                <div className="flex flex-wrap items-center gap-2">
+            {/* GitHub Actions Build Check Status & Vercel Preview Status */}
+            <div className="grid gap-2 rounded-lg border border-[var(--border)] bg-[var(--bg)]/70 p-3 font-mono text-[11px]">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[var(--fg-muted)]">GitHub Build / CI:</span>
+                <span
+                  className={`inline-flex items-center gap-1.5 font-bold ${
+                    prPreview?.checkStatus === "success"
+                      ? "text-[var(--emerald)]"
+                      : prPreview?.checkStatus === "failure" || prPreview?.checkStatus === "error"
+                        ? "text-rose-400"
+                        : "text-[var(--amber)]"
+                  }`}
+                >
+                  <span
+                    className={`h-2 w-2 rounded-full ${
+                      prPreview?.checkStatus === "success"
+                        ? "bg-[var(--emerald)]"
+                        : prPreview?.checkStatus === "failure" || prPreview?.checkStatus === "error"
+                          ? "bg-rose-400"
+                          : "animate-pulse bg-[var(--amber)]"
+                    }`}
+                    aria-hidden="true"
+                  />
+                  {prPreview?.checkStatus === "success"
+                    ? "Passing (All checks OK)"
+                    : prPreview?.checkStatus === "failure" || prPreview?.checkStatus === "error"
+                      ? "Failing (CI check error)"
+                      : "Pending (Running CI)"}
+                </span>
+              </div>
+
+              <div className="flex items-center justify-between gap-2 border-t border-white/10 pt-2">
+                <span className="text-[var(--fg-muted)]">Vercel Preview:</span>
+                {prPreview?.state === "ready" && prPreview.previewUrl ? (
                   <a
                     href={prPreview.previewUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--cyan)] px-3 py-1.5 text-xs font-bold text-[#041d24] hover:opacity-90"
+                    className="inline-flex items-center gap-1.5 rounded bg-[var(--cyan)] px-2 py-0.5 font-bold text-[#041d24] hover:opacity-90"
                   >
-                    Preview Applied Changes ↗
+                    Preview Site ↗
                   </a>
-                </div>
-              ) : (
-                <div className="flex flex-wrap items-center gap-2 text-[var(--fg-muted)]">
-                  <span
-                    className="h-2 w-2 animate-pulse rounded-full bg-[var(--cyan)]"
-                    aria-hidden="true"
-                  />
-                  <span className="font-mono text-[11px]">
+                ) : (
+                  <span className="inline-flex items-center gap-1.5 text-[var(--cyan)]">
+                    <span
+                      className="h-2 w-2 animate-pulse rounded-full bg-[var(--cyan)]"
+                      aria-hidden="true"
+                    />
                     {prPreview?.state === "missing"
-                      ? "Waiting for Vercel preview deployment…"
-                      : "Building Vercel preview…"}
+                      ? "Waiting for deployment…"
+                      : "Building preview…"}
                   </span>
-                </div>
-              )}
+                )}
+              </div>
+            </div>
 
+            <div className="flex justify-end">
               <button
                 type="button"
                 onClick={() => void handleRefreshPreview()}
                 disabled={isCheckingPreview}
-                className="cursor-pointer rounded-md border border-[var(--border)] px-2 py-1 font-mono text-[10px] text-[var(--fg-muted)] hover:text-[var(--fg)] disabled:opacity-50"
+                className="cursor-pointer rounded-md border border-[var(--border)] px-2.5 py-1 font-mono text-[10px] text-[var(--fg-muted)] hover:text-[var(--fg)] disabled:opacity-50"
               >
-                {isCheckingPreview ? "Checking…" : "Refresh"}
+                {isCheckingPreview ? "Checking status…" : "Refresh Statuses"}
               </button>
             </div>
 
