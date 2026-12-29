@@ -190,7 +190,7 @@ export const portfolio: PortfolioData = {
       outcome:
         "Replaces ad-hoc manual prompt checking with deterministic, side-by-side regression runs—designed to cut eval turnaround time by ~30%.",
       tags: ["Next.js", "TypeScript", "Gemini API", "RAG", "Evaluation"],
-      githubUrl: "https://github.com/vsvshinde1994", // [PLACEHOLDER] Replace with direct repo URL when public
+      githubUrl: "https://github.com/vsvshinde1994/vsvshinde1994.github.io",
       status: "Featured AI Project",
     },
     {

@@ -246,7 +246,13 @@ describe("App Router API route handlers", () => {
             headers: { "Content-Type": "application/json", "x-agent-passphrase": "pw" },
             body: JSON.stringify({
               patch: { summary: "ok", operations: [] },
-              currentPortfolio: basePortfolio,
+              currentPortfolio: {
+                ...basePortfolio,
+                projects: [
+                  { ...basePortfolio.projects[0], githubUrl: "https://github.com/vsvshinde1994" },
+                  ...basePortfolio.projects.slice(1),
+                ],
+              },
             }),
           }),
         )
