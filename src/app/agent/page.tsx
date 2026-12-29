@@ -27,7 +27,7 @@ export default function ContentAgentPage() {
           </Link>
         </div>
 
-        <div className="glass-panel rounded-3xl p-6 sm:p-8">
+        <div className="rounded-3xl border border-[var(--cyan)]/30 bg-[var(--bg-subtle)]/85 p-6 shadow-xl backdrop-blur-md sm:p-8">
           <ContentAgentPanel embedded />
         </div>
       </div>
