@@ -201,8 +201,8 @@ describe("ContentAgentPanel & ContentAgentDrawer full coverage", () => {
     let previewCalls = 0;
     const updatedPortfolio = structuredClone(basePortfolio);
     updatedPortfolio.profile.headline = "Principal UI Engineer";
-    // Remove placeholder URL so errorCount = 0 and issues = []
-    updatedPortfolio.projects[0].githubUrl = "https://github.com/vsvshinde1994/gemini-rag-eval";
+    // Explicitly confirm githubUrl is clean to ensure 0 validation issues in simulation
+    updatedPortfolio.projects[0].githubUrl = "https://github.com/vsvshinde1994/vsvshinde1994.github.io";
 
     const fetchMock = vi.fn().mockImplementation((url: string) => {
       const s = String(url);
@@ -695,7 +695,7 @@ describe("ContentAgentPanel & ContentAgentDrawer full coverage", () => {
     // Sign in link visible on PR card when unauthenticated + oauthConfigured
     window.sessionStorage.setItem(PASSPHRASE_KEY, "pw");
     const cleanPortfolio = structuredClone(basePortfolio);
-    cleanPortfolio.projects[0].githubUrl = "https://github.com/vsvshinde1994/gemini-rag-eval";
+    cleanPortfolio.projects[0].githubUrl = "https://github.com/vsvshinde1994/vsvshinde1994.github.io";
     vi.stubGlobal(
       "fetch",
       vi.fn().mockImplementation((url: string) => {
@@ -768,7 +768,7 @@ describe("ContentAgentPanel & ContentAgentDrawer full coverage", () => {
 
     let pollCount = 0;
     const cleanPortfolio = structuredClone(basePortfolio);
-    cleanPortfolio.projects[0].githubUrl = "https://github.com/vsvshinde1994/gemini-rag-eval";
+    cleanPortfolio.projects[0].githubUrl = "https://github.com/vsvshinde1994/vsvshinde1994.github.io";
 
     vi.stubGlobal(
       "fetch",
@@ -1043,7 +1043,7 @@ describe("ContentAgentPanel & ContentAgentDrawer full coverage", () => {
     const user = userEvent.setup();
     window.sessionStorage.setItem(PASSPHRASE_KEY, "pw");
     const cleanPortfolio = structuredClone(basePortfolio);
-    cleanPortfolio.projects[0].githubUrl = "https://github.com/vsvshinde1994/gemini-rag-eval";
+    cleanPortfolio.projects[0].githubUrl = "https://github.com/vsvshinde1994/vsvshinde1994.github.io";
 
     vi.stubGlobal(
       "fetch",
