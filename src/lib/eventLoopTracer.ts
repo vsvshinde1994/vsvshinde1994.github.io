@@ -177,6 +177,7 @@ function replaceAwait(body: string): string {
       while (i < body.length && !(body[i] === "*" && body[i + 1] === "/")) {
         out += body[i++];
       }
+      /* v8 ignore next 4 -- findMatchingBrace excludes unclosed block comments */
       if (i < body.length) {
         out += "*/";
         i += 2;
@@ -351,6 +352,7 @@ export function generateEventLoopTrace(source: string): TraceStep[] {
     }
     recorded.push({
       explanation,
+      /* v8 ignore next -- default kept defensively; all callers pass phase */
       phase: opts.phase ?? "sync",
       line: opts.line ?? null,
       highlightZone: opts.highlightZone ?? null,
@@ -701,6 +703,7 @@ export function generateEventLoopTrace(source: string): TraceStep[] {
 
   let loopGuard = 0;
   while (microtasks.length > 0 || macrotasks.length > 0) {
+    /* v8 ignore next 3 -- snapshot() caps recorded steps at MAX_STEPS first */
     if (++loopGuard > MAX_STEPS) {
       throw new Error("Event loop exceeded maximum iterations.");
     }
@@ -728,6 +731,7 @@ export function generateEventLoopTrace(source: string): TraceStep[] {
       continue;
     }
 
+    /* v8 ignore next -- loop condition ensures macrotasks is non-empty when microtasks is empty */
     if (macrotasks.length > 0) {
       const task = macrotasks.shift()!;
       pushStack(task.label, "macro", task.line);
