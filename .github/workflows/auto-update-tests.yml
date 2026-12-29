@@ -1,0 +1,75 @@
+name: Auto Update Tests
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths:
+      - "src/**/*.ts"
+      - "src/**/*.tsx"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: auto-update-tests-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  update-tests:
+    # Skip fork PRs (no secrets access) and bot commits (prevents infinite loops)
+    if: >-
+      github.actor != 'github-actions[bot]' &&
+      (github.event_name == 'workflow_dispatch' ||
+       github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    env:
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      GEMINI_TEST_AGENT_MODEL: ${{ vars.GEMINI_TEST_AGENT_MODEL }}
+      GEMINI_TEST_AGENT_FALLBACK_MODELS: ${{ vars.GEMINI_TEST_AGENT_FALLBACK_MODELS }}
+    steps:
+      - name: Checkout PR branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.head_ref || github.ref_name }}
+          fetch-depth: 0
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Fetch base branch
+        if: github.event_name == 'pull_request'
+        run: git fetch origin "${{ github.base_ref }}"
+
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Run Auto Test Agent
+        id: agent
+        run: |
+          if [ -z "${GEMINI_API_KEY}" ]; then
+            echo "::warning::GEMINI_API_KEY secret is not configured. Running dry-run only."
+            node scripts/auto-update-tests.mjs --base "origin/${{ github.base_ref || 'main' }}" --dry-run
+            exit 0
+          fi
+          node scripts/auto-update-tests.mjs --base "origin/${{ github.base_ref || 'main' }}" --run-e2e
+
+      - name: Commit updated tests to PR branch
+        if: github.event_name == 'pull_request'
+        run: |
+          if [ -n "$(git status --porcelain tests e2e)" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add tests e2e
+            git commit -m "test: auto-update tests for PR changes"
+            git push
+          else
+            echo "Tests are already up to date."
+          fi
