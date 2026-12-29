@@ -91,7 +91,7 @@ jobs:
             1. **Summary** (1-2 lines of what changed)
             2. **Findings by severity** (`CRITICAL`, `HIGH`, `MEDIUM`, `LOW`) with file paths and line references:
                - Security: auth/OAuth cookie handling (`src/lib/contentAgentAuth.ts`), secret leaks, XSS (`dangerouslySetInnerHTML`), CSRF, SSRF, `.env*` commits
-               - Correctness: React 19 / Next.js 16 Server vs Client Component boundaries, static export compatibility (`STATIC_EXPORT=true`)
+               - Correctness: React 19 / Next.js 16 Server vs Client Component boundaries, API route handling
                - Quality: TypeScript strictness, accessibility (WCAG AA, keyboard focus), performance
             3. **Verdict**: `APPROVE`, `APPROVE WITH NITS`, or `REQUEST CHANGES`.
 

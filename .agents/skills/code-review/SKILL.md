@@ -35,7 +35,6 @@ This repository includes `.github/workflows/code-review.yml`, which runs:
    - Open PR: `gh pr view <pr-number> --json number,title,url,files` and `gh pr diff <pr-number>`
 2. Run local checks:
    - `npx next typegen && npx tsc --noEmit && npm run lint`
-   - Optional static export sanity check: `STATIC_EXPORT=true` (matching `.github/workflows/deploy.yml`)
 
 ## Step 2: Review Checklist (Concrete Issues Only)
 
@@ -48,7 +47,6 @@ Flag findings strictly by severity (`CRITICAL`, `HIGH`, `MEDIUM`, `LOW`):
    - Unintended modifications to `.github/workflows/*` permissions or secrets handling.
 2. **Next.js 16 / React 19 Correctness (`HIGH` / `MEDIUM`)**
    - Server vs Client Component boundaries (`"use client"` only where state/effects/browser APIs are needed).
-   - Static export safety (`output: "export"` compatibility for GitHub Pages build).
    - Error handling for external API calls (Gemini 429/503 retries, GitHub API errors).
    - Unnecessary re-renders or impure render logic.
 3. **Accessibility, Performance & Hygiene (`MEDIUM` / `LOW`)**
