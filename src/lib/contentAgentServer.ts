@@ -979,3 +979,170 @@ export async function mergePullRequestAndDeploy(params: {
     };
   }
 }
+
+export interface PullRequestPreviewStatus {
+  prNumber: number;
+  state: "pending" | "ready" | "error" | "missing";
+  previewUrl: string | null;
+  inspectorUrl: string | null;
+  description: string | null;
+}
+
+function sanitizeVercelPreviewUrl(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const candidate = raw.startsWith("http") ? raw : `https://${raw}`;
+  try {
+    const parsed = new URL(candidate);
+    if (
+      parsed.protocol === "https:" &&
+      parsed.hostname.endsWith(".vercel.app")
+    ) {
+      return parsed.toString().replace(/\/$/, "");
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function sanitizeVercelInspectorUrl(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol === "https:" && parsed.hostname === "vercel.com") {
+      return parsed.toString();
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+export async function getPullRequestPreviewStatus(
+  prNumber: number,
+): Promise<PullRequestPreviewStatus> {
+  if (!Number.isInteger(prNumber) || prNumber <= 0) {
+    throw new MergeDeployError(400, "A valid positive integer prNumber is required.");
+  }
+
+  const { token, repo } = getGitHubConfig();
+  if (!token) {
+    throw new MergeDeployError(
+      503,
+      "GITHUB_TOKEN is not configured in Vercel Environment Variables.",
+    );
+  }
+
+  const headers = getGitHubHeaders(token);
+  const apiBase = `https://api.github.com/repos/${repo}`;
+
+  const prRes = await fetch(`${apiBase}/pulls/${prNumber}`, {
+    headers,
+    cache: "no-store",
+  });
+  if (!prRes.ok) {
+    throw new MergeDeployError(
+      prRes.status === 404 ? 404 : 502,
+      `Failed to read PR #${prNumber} (${prRes.status}).`,
+    );
+  }
+  const pr = (await prRes.json()) as { head: { sha: string } };
+
+  const [statusRes, commentsRes] = await Promise.all([
+    fetch(`${apiBase}/commits/${encodeURIComponent(pr.head.sha)}/status`, {
+      headers,
+      cache: "no-store",
+    }),
+    fetch(`${apiBase}/issues/${prNumber}/comments?per_page=30`, {
+      headers,
+      cache: "no-store",
+    }),
+  ]);
+
+  let state: PullRequestPreviewStatus["state"] = "pending";
+  let inspectorUrl: string | null = null;
+  let description: string | null = null;
+  let previewUrl: string | null = null;
+
+  if (statusRes.ok) {
+    const statusData = (await statusRes.json()) as {
+      statuses?: Array<{
+        context?: string;
+        state?: string;
+        target_url?: string;
+        description?: string;
+      }>;
+    };
+    const vercelStatus = statusData.statuses?.find(
+      (s) => s.context === "Vercel",
+    );
+    if (vercelStatus) {
+      inspectorUrl = sanitizeVercelInspectorUrl(vercelStatus.target_url);
+      description = vercelStatus.description ?? null;
+      if (vercelStatus.state === "success") {
+        state = "ready";
+      } else if (
+        vercelStatus.state === "failure" ||
+        vercelStatus.state === "error"
+      ) {
+        state = "error";
+      } else {
+        state = "pending";
+      }
+    } else {
+      state = "missing";
+    }
+  }
+
+  if (commentsRes.ok) {
+    const comments = (await commentsRes.json()) as Array<{
+      user?: { login?: string };
+      body?: string;
+    }>;
+    const vercelComment = [...comments]
+      .reverse()
+      .find((c) => c.user?.login === "vercel[bot]" && typeof c.body === "string");
+    if (vercelComment?.body) {
+      // 1. Parse Vercel's embedded base64 metadata comment header when present
+      const vcMatch = vercelComment.body.match(/^\[vc\]: #[^:]+:([A-Za-z0-9+/=]+)/);
+      if (vcMatch) {
+        try {
+          const decoded = JSON.parse(
+            Buffer.from(vcMatch[1], "base64").toString("utf-8"),
+          ) as {
+            projects?: Array<{
+              previewUrl?: string;
+              inspectorUrl?: string;
+              nextCommitStatus?: string;
+            }>;
+          };
+          const project = decoded.projects?.[0];
+          previewUrl = sanitizeVercelPreviewUrl(project?.previewUrl);
+          if (!inspectorUrl) {
+            inspectorUrl = sanitizeVercelInspectorUrl(project?.inspectorUrl);
+          }
+          if (state === "missing" && project?.nextCommitStatus === "DEPLOYED") {
+            state = "ready";
+          }
+        } catch {
+          // Fall through to markdown link match
+        }
+      }
+      // 2. Fallback: parse [Preview](https://*.vercel.app) link directly
+      if (!previewUrl) {
+        const previewMatch = vercelComment.body.match(
+          /\[Preview\]\((https:\/\/[a-zA-Z0-9.-]+\.vercel\.app\/?)\)/,
+        );
+        previewUrl = sanitizeVercelPreviewUrl(previewMatch?.[1]);
+      }
+    }
+  }
+
+  return {
+    prNumber,
+    state,
+    previewUrl,
+    inspectorUrl,
+    description,
+  };
+}
