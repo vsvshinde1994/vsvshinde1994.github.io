@@ -1,0 +1,2340 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>JS Event Loop Visualizer &amp; Mini-Game</title>
+  <style>
+    :root {
+      --bg-app: #090d16;
+      --bg-panel: #0f1624;
+      --bg-panel-elevated: #141d2e;
+      --bg-input: #0b111d;
+      --bg-hover: #1b273d;
+      --border: #1f2d45;
+      --border-strong: #2d4061;
+      --text-primary: #e6edf7;
+      --text-secondary: #98a9c4;
+      --text-muted: #647694;
+
+      --accent-stack: #818cf8;
+      --accent-stack-bg: rgba(129, 140, 248, 0.14);
+      --accent-stack-border: rgba(129, 140, 248, 0.45);
+
+      --accent-micro: #22d3ee;
+      --accent-micro-bg: rgba(34, 211, 238, 0.12);
+      --accent-micro-border: rgba(34, 211, 238, 0.42);
+
+      --accent-macro: #f59e0b;
+      --accent-macro-bg: rgba(245, 158, 11, 0.12);
+      --accent-macro-border: rgba(245, 158, 11, 0.42);
+
+      --accent-webapi: #c084fc;
+      --accent-webapi-bg: rgba(192, 132, 252, 0.12);
+      --accent-webapi-border: rgba(192, 132, 252, 0.4);
+
+      --accent-console: #34d399;
+      --accent-console-bg: rgba(52, 211, 153, 0.12);
+      --accent-console-border: rgba(52, 211, 153, 0.4);
+
+      --accent-danger: #fb7185;
+      --accent-danger-bg: rgba(251, 113, 133, 0.12);
+      --accent-danger-border: rgba(251, 113, 133, 0.45);
+
+      --font-sans: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+      --radius-sm: 6px;
+      --radius-md: 10px;
+      --radius-lg: 14px;
+      --shadow-panel: 0 10px 30px rgba(0, 0, 0, 0.35);
+      --transition-fast: 150ms cubic-bezier(0.4, 0, 0.2, 1);
+      --transition-med: 240ms cubic-bezier(0.4, 0, 0.2, 1);
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      min-height: 100%;
+      background-color: var(--bg-app);
+      background-image:
+        radial-gradient(circle at 12% 0%, rgba(129, 140, 248, 0.08), transparent 36%),
+        radial-gradient(circle at 88% 4%, rgba(34, 211, 238, 0.07), transparent 34%);
+      color: var(--text-primary);
+      font-family: var(--font-sans);
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* Header */
+    .app-header {
+      position: sticky;
+      top: 0;
+      z-index: 30;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+      padding: 12px 20px;
+      background: rgba(9, 13, 22, 0.86);
+      backdrop-filter: blur(12px);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      min-width: 0;
+    }
+
+    .brand-icon {
+      width: 34px;
+      height: 34px;
+      border-radius: 9px;
+      display: grid;
+      place-items: center;
+      background: linear-gradient(135deg, rgba(129, 140, 248, 0.22), rgba(34, 211, 238, 0.22));
+      border: 1px solid var(--border-strong);
+      flex-shrink: 0;
+    }
+
+    .brand-title {
+      margin: 0;
+      font-size: 15px;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+      color: var(--text-primary);
+      white-space: nowrap;
+    }
+
+    .brand-sub {
+      font-size: 11px;
+      color: var(--text-muted);
+      font-family: var(--font-mono);
+    }
+
+    /* Mode Switcher */
+    .mode-toggle {
+      display: inline-flex;
+      align-items: center;
+      padding: 3px;
+      border-radius: 999px;
+      background: var(--bg-panel);
+      border: 1px solid var(--border);
+    }
+
+    .mode-btn {
+      appearance: none;
+      border: none;
+      background: transparent;
+      color: var(--text-secondary);
+      font-family: var(--font-sans);
+      font-size: 12.5px;
+      font-weight: 600;
+      padding: 7px 14px;
+      border-radius: 999px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: background var(--transition-fast), color var(--transition-fast), box-shadow var(--transition-fast);
+    }
+
+    .mode-btn:hover {
+      color: var(--text-primary);
+    }
+
+    .mode-btn.active {
+      background: linear-gradient(135deg, rgba(129, 140, 248, 0.25), rgba(34, 211, 238, 0.2));
+      color: #ffffff;
+      box-shadow: inset 0 0 0 1px rgba(129, 140, 248, 0.5);
+    }
+
+    .header-meta {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .score-pill {
+      display: none;
+      align-items: center;
+      gap: 10px;
+      padding: 5px 12px;
+      border-radius: 999px;
+      background: var(--bg-panel);
+      border: 1px solid var(--border);
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      color: var(--text-secondary);
+    }
+
+    .score-pill.visible {
+      display: inline-flex;
+    }
+
+    .score-pill strong {
+      color: var(--accent-console);
+    }
+
+    .score-pill .streak strong {
+      color: var(--accent-macro);
+    }
+
+    /* Main Workspace Layout */
+    .workspace {
+      max-width: 1480px;
+      margin: 0 auto;
+      padding: 16px 20px 24px;
+      display: grid;
+      grid-template-columns: minmax(340px, 44%) minmax(0, 1fr);
+      gap: 16px;
+      align-items: start;
+    }
+
+    @media (max-width: 1060px) {
+      .workspace {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    /* Panel Chrome */
+    .panel {
+      background: var(--bg-panel);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      box-shadow: var(--shadow-panel);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      transition: border-color var(--transition-med), box-shadow var(--transition-med);
+    }
+
+    .panel-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--border);
+      background: rgba(20, 29, 46, 0.65);
+    }
+
+    .panel-title {
+      margin: 0;
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      color: var(--text-secondary);
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+    }
+
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 999px;
+      display: inline-block;
+      flex-shrink: 0;
+    }
+
+    .dot-stack { background: var(--accent-stack); box-shadow: 0 0 8px var(--accent-stack); }
+    .dot-webapi { background: var(--accent-webapi); box-shadow: 0 0 8px var(--accent-webapi); }
+    .dot-micro { background: var(--accent-micro); box-shadow: 0 0 8px var(--accent-micro); }
+    .dot-macro { background: var(--accent-macro); box-shadow: 0 0 8px var(--accent-macro); }
+    .dot-console { background: var(--accent-console); box-shadow: 0 0 8px var(--accent-console); }
+
+    .badge {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-weight: 600;
+      padding: 2px 7px;
+      border-radius: 999px;
+      color: var(--text-muted);
+      background: var(--bg-input);
+      border: 1px solid var(--border);
+    }
+
+    /* Code Editor */
+    .editor-panel {
+      position: sticky;
+      top: 76px;
+    }
+
+    @media (max-width: 1060px) {
+      .editor-panel {
+        position: static;
+      }
+    }
+
+    .editor-body {
+      position: relative;
+      display: grid;
+      grid-template-columns: 46px 1fr;
+      background: var(--bg-input);
+      height: 360px;
+      overflow: hidden;
+    }
+
+    .line-numbers {
+      position: relative;
+      padding: 14px 8px 14px 0;
+      text-align: right;
+      font-family: var(--font-mono);
+      font-size: 13.5px;
+      line-height: 1.65;
+      color: var(--text-muted);
+      background: rgba(15, 22, 36, 0.72);
+      border-right: 1px solid var(--border);
+      user-select: none;
+      overflow: hidden;
+    }
+
+    .line-num {
+      padding-right: 4px;
+      border-left: 2px solid transparent;
+      transition: color var(--transition-fast), background var(--transition-fast), border-color var(--transition-fast);
+    }
+
+    .line-num.active {
+      color: var(--accent-micro);
+      font-weight: 700;
+      border-left-color: var(--accent-micro);
+      background: rgba(34, 211, 238, 0.08);
+    }
+
+    .editor-wrap {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+    }
+
+    .active-line-highlight {
+      position: absolute;
+      left: 0;
+      right: 0;
+      height: 22.275px; /* 13.5 * 1.65 */
+      background: rgba(34, 211, 238, 0.08);
+      border-top: 1px solid rgba(34, 211, 238, 0.16);
+      border-bottom: 1px solid rgba(34, 211, 238, 0.16);
+      pointer-events: none;
+      opacity: 0;
+      transform: translateY(0);
+      transition: transform 140ms ease, opacity 140ms ease;
+    }
+
+    .active-line-highlight.visible {
+      opacity: 1;
+    }
+
+    #code-editor {
+      position: relative;
+      z-index: 2;
+      width: 100%;
+      height: 100%;
+      margin: 0;
+      padding: 14px 16px;
+      border: 0;
+      outline: none;
+      resize: none;
+      background: transparent;
+      color: #e2e8f0;
+      font-family: var(--font-mono);
+      font-size: 13.5px;
+      line-height: 1.65;
+      tab-size: 2;
+      white-space: pre;
+      overflow: auto;
+      caret-color: var(--accent-micro);
+    }
+
+    #code-editor::selection {
+      background: rgba(129, 140, 248, 0.3);
+    }
+
+    /* Controls Bar */
+    .controls-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      padding: 12px 14px;
+      border-top: 1px solid var(--border);
+      background: rgba(20, 29, 46, 0.45);
+    }
+
+    .btn {
+      appearance: none;
+      border: 1px solid var(--border-strong);
+      background: var(--bg-panel-elevated);
+      color: var(--text-primary);
+      font-family: var(--font-sans);
+      font-size: 12.5px;
+      font-weight: 600;
+      padding: 7px 12px;
+      border-radius: var(--radius-sm);
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: background var(--transition-fast), border-color var(--transition-fast), transform var(--transition-fast), opacity var(--transition-fast);
+    }
+
+    .btn:hover:not(:disabled) {
+      background: var(--bg-hover);
+      border-color: #3f5780;
+    }
+
+    .btn:active:not(:disabled) {
+      transform: translateY(1px);
+    }
+
+    .btn:disabled {
+      opacity: 0.42;
+      cursor: not-allowed;
+    }
+
+    .btn-primary {
+      background: linear-gradient(135deg, #4f46e5, #0891b2);
+      border-color: rgba(129, 140, 248, 0.6);
+      color: #ffffff;
+    }
+
+    .btn-primary:hover:not(:disabled) {
+      background: linear-gradient(135deg, #6366f1, #06b6d4);
+    }
+
+    .btn-success {
+      background: rgba(52, 211, 153, 0.16);
+      border-color: var(--accent-console-border);
+      color: #6ee7b7;
+    }
+
+    .btn-success:hover:not(:disabled) {
+      background: rgba(52, 211, 153, 0.25);
+    }
+
+    .spacer {
+      flex: 1;
+    }
+
+    .speed-control {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 11.5px;
+      font-family: var(--font-mono);
+      color: var(--text-secondary);
+    }
+
+    .speed-control input[type="range"] {
+      width: 78px;
+      accent-color: var(--accent-micro);
+      cursor: pointer;
+    }
+
+    /* Timeline & Error */
+    .timeline-bar {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 8px 14px 12px;
+      border-top: 1px solid rgba(31, 45, 69, 0.65);
+      background: var(--bg-input);
+    }
+
+    .timeline-bar input[type="range"] {
+      flex: 1;
+      accent-color: var(--accent-stack);
+      cursor: pointer;
+    }
+
+    .step-counter {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      color: var(--text-secondary);
+      min-width: 78px;
+      text-align: right;
+    }
+
+    .error-banner {
+      display: none;
+      margin: 0;
+      padding: 10px 14px;
+      background: var(--accent-danger-bg);
+      border-top: 1px solid var(--accent-danger-border);
+      color: #fecdd3;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      white-space: pre-wrap;
+    }
+
+    .error-banner.visible {
+      display: block;
+    }
+
+    .editor-hint {
+      padding: 8px 14px;
+      font-size: 11.5px;
+      color: var(--text-muted);
+      background: rgba(11, 17, 29, 0.7);
+      border-top: 1px solid var(--border);
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 6px;
+    }
+
+    .editor-hint code {
+      font-family: var(--font-mono);
+      color: var(--text-secondary);
+      background: rgba(255, 255, 255, 0.04);
+      padding: 1px 5px;
+      border-radius: 4px;
+    }
+
+    /* Right Column */
+    .stage {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      min-width: 0;
+    }
+
+    /* Explanation Banner */
+    .narrative-bar {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 12px 16px;
+      border-radius: var(--radius-lg);
+      background: var(--bg-panel);
+      border: 1px solid var(--border);
+      box-shadow: var(--shadow-panel);
+    }
+
+    .event-loop-spinner {
+      width: 34px;
+      height: 34px;
+      border-radius: 999px;
+      border: 2px solid var(--border-strong);
+      border-top-color: var(--accent-micro);
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+      transition: border-color var(--transition-med);
+    }
+
+    .event-loop-spinner.spinning {
+      animation: spin 1.1s linear infinite;
+    }
+
+    .event-loop-spinner.phase-sync { border-top-color: var(--accent-stack); }
+    .event-loop-spinner.phase-micro { border-top-color: var(--accent-micro); }
+    .event-loop-spinner.phase-macro { border-top-color: var(--accent-macro); }
+    .event-loop-spinner.phase-done { border-color: var(--accent-console-border); }
+
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
+
+    .narrative-content {
+      min-width: 0;
+      flex: 1;
+    }
+
+    .phase-label {
+      display: inline-block;
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      padding: 1px 7px;
+      border-radius: 999px;
+      margin-bottom: 3px;
+      border: 1px solid var(--border);
+      background: var(--bg-input);
+      color: var(--text-secondary);
+    }
+
+    .phase-label.phase-sync { color: var(--accent-stack); border-color: var(--accent-stack-border); background: var(--accent-stack-bg); }
+    .phase-label.phase-micro { color: var(--accent-micro); border-color: var(--accent-micro-border); background: var(--accent-micro-bg); }
+    .phase-label.phase-macro { color: var(--accent-macro); border-color: var(--accent-macro-border); background: var(--accent-macro-bg); }
+    .phase-label.phase-done { color: var(--accent-console); border-color: var(--accent-console-border); background: var(--accent-console-bg); }
+
+    .narrative-text {
+      margin: 0;
+      font-size: 13.5px;
+      color: var(--text-primary);
+    }
+
+    /* Simulator Grid */
+    .runtime-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 14px;
+    }
+
+    @media (max-width: 680px) {
+      .runtime-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .zone-highlight-stack { border-color: var(--accent-stack-border); box-shadow: 0 0 0 1px rgba(129, 140, 248, 0.25), var(--shadow-panel); }
+    .zone-highlight-webapis { border-color: var(--accent-webapi-border); box-shadow: 0 0 0 1px rgba(192, 132, 252, 0.25), var(--shadow-panel); }
+    .zone-highlight-microtasks { border-color: var(--accent-micro-border); box-shadow: 0 0 0 1px rgba(34, 211, 238, 0.25), var(--shadow-panel); }
+    .zone-highlight-macrotasks { border-color: var(--accent-macro-border); box-shadow: 0 0 0 1px rgba(245, 158, 11, 0.25), var(--shadow-panel); }
+    .zone-highlight-console { border-color: var(--accent-console-border); box-shadow: 0 0 0 1px rgba(52, 211, 153, 0.25), var(--shadow-panel); }
+
+    .queue-body {
+      padding: 12px;
+      min-height: 142px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .stack-body {
+      padding: 12px;
+      min-height: 180px;
+      display: flex;
+      flex-direction: column-reverse;
+      justify-content: flex-start;
+      gap: 8px;
+    }
+
+    .empty-state {
+      margin: auto;
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      color: var(--text-muted);
+      text-align: center;
+      padding: 12px 6px;
+    }
+
+    .item-card {
+      padding: 8px 11px;
+      border-radius: var(--radius-sm);
+      font-family: var(--font-mono);
+      font-size: 12px;
+      border: 1px solid var(--border-strong);
+      background: var(--bg-panel-elevated);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      animation: popIn 180ms cubic-bezier(0.2, 0.9, 0.3, 1);
+    }
+
+    @keyframes popIn {
+      from { opacity: 0; transform: translateY(6px) scale(0.98); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
+    }
+
+    .item-stack {
+      background: var(--accent-stack-bg);
+      border-color: var(--accent-stack-border);
+      color: #c7d2fe;
+    }
+
+    .item-stack.top-frame {
+      box-shadow: inset 3px 0 0 var(--accent-stack);
+      color: #ffffff;
+    }
+
+    .item-webapi {
+      background: var(--accent-webapi-bg);
+      border-color: var(--accent-webapi-border);
+      color: #e9d5ff;
+    }
+
+    .item-micro {
+      background: var(--accent-micro-bg);
+      border-color: var(--accent-micro-border);
+      color: #a5f3fc;
+    }
+
+    .item-macro {
+      background: var(--accent-macro-bg);
+      border-color: var(--accent-macro-border);
+      color: #fde68a;
+    }
+
+    .item-meta {
+      font-size: 10px;
+      opacity: 0.8;
+      padding: 1px 6px;
+      border-radius: 4px;
+      background: rgba(0, 0, 0, 0.25);
+      white-space: nowrap;
+    }
+
+    /* Console Output */
+    .console-body {
+      padding: 12px;
+      min-height: 74px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      background: var(--bg-input);
+    }
+
+    .log-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 6px 11px;
+      border-radius: var(--radius-sm);
+      font-family: var(--font-mono);
+      font-size: 13px;
+      font-weight: 700;
+      color: #a7f3d0;
+      background: var(--accent-console-bg);
+      border: 1px solid var(--accent-console-border);
+      animation: popIn 180ms cubic-bezier(0.2, 0.9, 0.3, 1);
+    }
+
+    .log-index {
+      font-size: 10px;
+      color: rgba(167, 243, 208, 0.65);
+      font-weight: 500;
+    }
+
+    /* Predict & Play Mode */
+    .hidden {
+      display: none !important;
+    }
+
+    .game-card-body {
+      padding: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+
+    .game-intro {
+      margin: 0;
+      font-size: 13.5px;
+      color: var(--text-secondary);
+    }
+
+    .game-section-label {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--text-muted);
+      margin-bottom: 8px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .chip-tray {
+      min-height: 58px;
+      padding: 10px 12px;
+      border-radius: var(--radius-md);
+      background: var(--bg-input);
+      border: 1px dashed var(--border-strong);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .chip-tray.solid {
+      border-style: solid;
+      border-color: var(--border);
+    }
+
+    .token-btn {
+      appearance: none;
+      border: 1px solid var(--border-strong);
+      background: var(--bg-panel-elevated);
+      color: var(--text-primary);
+      font-family: var(--font-mono);
+      font-size: 14px;
+      font-weight: 700;
+      padding: 8px 14px;
+      border-radius: var(--radius-sm);
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: transform var(--transition-fast), border-color var(--transition-fast), background var(--transition-fast);
+    }
+
+    .token-btn:hover {
+      border-color: var(--accent-micro);
+      background: rgba(34, 211, 238, 0.12);
+      transform: translateY(-1px);
+    }
+
+    .token-btn.placed {
+      background: var(--accent-stack-bg);
+      border-color: var(--accent-stack-border);
+      color: #e0e7ff;
+    }
+
+    .token-btn.placed:hover {
+      border-color: var(--accent-danger-border);
+      background: var(--accent-danger-bg);
+    }
+
+    .token-btn.correct {
+      background: var(--accent-console-bg);
+      border-color: var(--accent-console-border);
+      color: #a7f3d0;
+    }
+
+    .token-btn.wrong {
+      background: var(--accent-danger-bg);
+      border-color: var(--accent-danger-border);
+      color: #fecdd3;
+    }
+
+    .token-step {
+      font-size: 10px;
+      opacity: 0.7;
+      font-weight: 500;
+    }
+
+    .game-actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .result-box {
+      display: none;
+      padding: 14px 16px;
+      border-radius: var(--radius-md);
+      border: 1px solid var(--border);
+      background: var(--bg-input);
+    }
+
+    .result-box.visible {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      animation: popIn 200ms ease;
+    }
+
+    .result-box.win {
+      border-color: var(--accent-console-border);
+      background: rgba(52, 211, 153, 0.08);
+    }
+
+    .result-box.lose {
+      border-color: var(--accent-danger-border);
+      background: rgba(251, 113, 133, 0.08);
+    }
+
+    .result-heading {
+      margin: 0;
+      font-size: 15px;
+      font-weight: 700;
+    }
+
+    .result-box.win .result-heading { color: var(--accent-console); }
+    .result-box.lose .result-heading { color: var(--accent-danger); }
+
+    .result-detail {
+      margin: 0;
+      font-size: 13px;
+      color: var(--text-secondary);
+    }
+
+    .comparison-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
+
+    .comparison-label {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--text-muted);
+      min-width: 72px;
+    }
+
+    /* Legend */
+    .legend {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 14px;
+      padding: 10px 14px;
+      border-radius: var(--radius-md);
+      background: rgba(15, 22, 36, 0.6);
+      border: 1px solid var(--border);
+      font-size: 11.5px;
+      color: var(--text-secondary);
+    }
+
+    .legend-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+  </style>
+</head>
+<body>
+  <header class="app-header">
+    <div class="brand">
+      <div class="brand-icon" aria-hidden="true">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="url(#elGrad)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <defs>
+            <linearGradient id="elGrad" x1="0" y1="0" x2="24" y2="24" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#818cf8" />
+              <stop offset="100%" stop-color="#22d3ee" />
+            </linearGradient>
+          </defs>
+          <path d="M21 12a9 9 0 1 1-3-6.7" />
+          <polyline points="21 3 21 9 15 9" />
+          <circle cx="12" cy="12" r="2.2" fill="#22d3ee" stroke="none" />
+        </svg>
+      </div>
+      <div>
+        <h1 class="brand-title">JS Event Loop Visualizer &amp; Mini-Game</h1>
+        <div class="brand-sub">Interactive runtime trace · zero dependencies</div>
+      </div>
+    </div>
+
+    <div class="mode-toggle" role="tablist" aria-label="Application mode">
+      <button type="button" class="mode-btn active" id="mode-simulator-btn" role="tab" aria-selected="true">
+        <span>&#9654;</span> Simulator Mode
+      </button>
+      <button type="button" class="mode-btn" id="mode-game-btn" role="tab" aria-selected="false">
+        <span>&#9733;</span> Predict &amp; Play Mode
+      </button>
+    </div>
+
+    <div class="header-meta">
+      <div class="score-pill" id="score-pill">
+        <span>Score: <strong id="score-value">0</strong></span>
+        <span class="streak">Streak: <strong id="streak-value">0</strong></span>
+        <span>Rounds: <strong id="rounds-value">0</strong></span>
+      </div>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <!-- Left Column: Editable Code Editor -->
+    <section class="panel editor-panel" aria-label="JavaScript Code Editor">
+      <div class="panel-header">
+        <h2 class="panel-title">
+          <span class="dot dot-stack"></span>
+          Code Editor
+        </h2>
+        <span class="badge" id="editor-status-badge">Ready</span>
+      </div>
+
+      <div class="editor-body">
+        <div class="line-numbers" id="line-numbers" aria-hidden="true"></div>
+        <div class="editor-wrap">
+          <div class="active-line-highlight" id="active-line-highlight"></div>
+          <textarea
+            id="code-editor"
+            spellcheck="false"
+            autocomplete="off"
+            autocorrect="off"
+            autocapitalize="off"
+            aria-label="Editable JavaScript code"
+          ></textarea>
+        </div>
+      </div>
+
+      <div class="error-banner" id="error-banner" role="alert"></div>
+
+      <!-- Simulator Controls -->
+      <div class="controls-bar" id="simulator-controls">
+        <button type="button" class="btn btn-primary" id="btn-run" title="Parse and start simulation">
+          &#8635; Run / Reset
+        </button>
+        <button type="button" class="btn" id="btn-prev" title="Previous step">
+          &#9664; Prev
+        </button>
+        <button type="button" class="btn" id="btn-step" title="Next step">
+          Step &#9654;
+        </button>
+        <button type="button" class="btn btn-success" id="btn-play" title="Auto-play simulation">
+          &#9654; Play
+        </button>
+        <span class="spacer"></span>
+        <label class="speed-control" for="speed-slider">
+          <span>Speed</span>
+          <input type="range" id="speed-slider" min="0.25" max="3" step="0.25" value="1" />
+          <span id="speed-label">1.0x</span>
+        </label>
+      </div>
+
+      <div class="timeline-bar" id="timeline-bar">
+        <input type="range" id="step-scrubber" min="0" max="0" value="0" aria-label="Jump to execution step" />
+        <span class="step-counter" id="step-counter">Step 0 / 0</span>
+      </div>
+
+      <div class="editor-hint">
+        <span>Supports <code>async/await</code>, <code>Promise</code>, <code>queueMicrotask</code>, <code>setTimeout</code>, <code>console.log</code></span>
+        <span><code>Tab</code> / <code>Shift+Tab</code> indents</span>
+      </div>
+    </section>
+
+    <!-- Right Column: Visualizer & Mini-Game Stage -->
+    <section class="stage">
+      <!-- Simulator View -->
+      <div id="simulator-view" class="stage">
+        <div class="narrative-bar">
+          <div class="event-loop-spinner" id="loop-spinner" aria-hidden="true"></div>
+          <div class="narrative-content">
+            <span class="phase-label" id="phase-label">Idle</span>
+            <p class="narrative-text" id="narrative-text">Click Step or Play to trace how JavaScript executes your code step by step.</p>
+          </div>
+        </div>
+
+        <div class="runtime-grid">
+          <!-- Call Stack -->
+          <div class="panel" id="panel-stack">
+            <div class="panel-header">
+              <h2 class="panel-title">
+                <span class="dot dot-stack"></span>
+                Call Stack
+              </h2>
+              <span class="badge">LIFO</span>
+            </div>
+            <div class="stack-body" id="call-stack-list">
+              <div class="empty-state">Stack is empty</div>
+            </div>
+          </div>
+
+          <!-- Web APIs -->
+          <div class="panel" id="panel-webapis">
+            <div class="panel-header">
+              <h2 class="panel-title">
+                <span class="dot dot-webapi"></span>
+                Web APIs
+              </h2>
+              <span class="badge">Timers</span>
+            </div>
+            <div class="queue-body" id="webapi-list">
+              <div class="empty-state">No active timers</div>
+            </div>
+          </div>
+
+          <!-- Microtask Queue -->
+          <div class="panel" id="panel-microtasks">
+            <div class="panel-header">
+              <h2 class="panel-title">
+                <span class="dot dot-micro"></span>
+                Microtask Queue
+              </h2>
+              <span class="badge">FIFO · High Priority</span>
+            </div>
+            <div class="queue-body" id="microtask-list">
+              <div class="empty-state">No pending microtasks</div>
+            </div>
+          </div>
+
+          <!-- Macrotask Queue -->
+          <div class="panel" id="panel-macrotasks">
+            <div class="panel-header">
+              <h2 class="panel-title">
+                <span class="dot dot-macro"></span>
+                Macrotask Queue
+              </h2>
+              <span class="badge">FIFO · Task Queue</span>
+            </div>
+            <div class="queue-body" id="macrotask-list">
+              <div class="empty-state">No pending macrotasks</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Console Output -->
+        <div class="panel" id="panel-console">
+          <div class="panel-header">
+            <h2 class="panel-title">
+              <span class="dot dot-console"></span>
+              Console Output
+            </h2>
+            <span class="badge" id="console-count-badge">0 logs</span>
+          </div>
+          <div class="console-body" id="console-output">
+            <div class="empty-state" style="margin: 0;">Waiting for console.log()...</div>
+          </div>
+        </div>
+
+        <div class="legend" aria-label="Color legend">
+          <span class="legend-item"><span class="dot dot-stack"></span>Synchronous Call Stack</span>
+          <span class="legend-item"><span class="dot dot-micro"></span>Microtasks (<code>await</code>, <code>Promise.then</code>, <code>queueMicrotask</code>)</span>
+          <span class="legend-item"><span class="dot dot-macro"></span>Macrotasks (<code>setTimeout</code>)</span>
+          <span class="legend-item"><span class="dot dot-webapi"></span>Web APIs</span>
+          <span class="legend-item"><span class="dot dot-console"></span>Console Output</span>
+        </div>
+      </div>
+
+      <!-- Predict & Play Mode View -->
+      <div id="game-view" class="stage hidden">
+        <div class="panel">
+          <div class="panel-header">
+            <h2 class="panel-title">
+              <span class="dot dot-macro"></span>
+              Predict the Console Output Order
+            </h2>
+            <span class="badge" id="game-token-count">0 logs</span>
+          </div>
+
+          <div class="game-card-body">
+            <p class="game-intro">
+              Read the code in the editor (or edit it to invent your own puzzle!) and click the output tokens in the exact order <code>console.log()</code> will print them.
+            </p>
+
+            <div>
+              <div class="game-section-label">
+                <span>Your Prediction (click a chip to remove)</span>
+                <span id="prediction-progress">0 / 0</span>
+              </div>
+              <div class="chip-tray solid" id="prediction-tray">
+                <div class="empty-state" style="margin: 0;">Click tokens below to build your predicted order...</div>
+              </div>
+            </div>
+
+            <div>
+              <div class="game-section-label">
+                <span>Available Output Tokens (shuffled)</span>
+                <button type="button" class="btn" id="btn-shuffle" style="padding: 3px 9px; font-size: 11px;">
+                  &#8644; Shuffle
+                </button>
+              </div>
+              <div class="chip-tray" id="pool-tray">
+                <div class="empty-state" style="margin: 0;">No logs detected</div>
+              </div>
+            </div>
+
+            <div class="game-actions">
+              <button type="button" class="btn btn-primary" id="btn-check-answer" disabled>
+                Check Answer
+              </button>
+              <button type="button" class="btn" id="btn-clear-prediction">
+                Clear
+              </button>
+              <button type="button" class="btn btn-success" id="btn-new-round">
+                Reset Round
+              </button>
+              <span class="spacer"></span>
+              <button type="button" class="btn hidden" id="btn-watch-trace">
+                Watch Step-by-Step &#8594;
+              </button>
+            </div>
+
+            <div class="result-box" id="game-result" role="status">
+              <h3 class="result-heading" id="result-heading"></h3>
+              <p class="result-detail" id="result-detail"></p>
+              <div class="comparison-row" id="comparison-yours"></div>
+              <div class="comparison-row" id="comparison-actual"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    (() => {
+      "use strict";
+
+      const DEFAULT_CODE = `async function run() {
+  console.log('B');
+  await Promise.resolve();
+  console.log('C');
+}
+console.log('A');
+setTimeout(() => {
+  console.log('D');
+}, 0);
+run();
+console.log('E');`;
+
+      const MAX_STEPS = 400;
+      const LINE_HEIGHT_PX = 22.275; // 13.5px * 1.65
+
+      // DOM elements
+      const elEditor = document.getElementById("code-editor");
+      const elLineNumbers = document.getElementById("line-numbers");
+      const elActiveLineHighlight = document.getElementById("active-line-highlight");
+      const elErrorBanner = document.getElementById("error-banner");
+      const elEditorStatus = document.getElementById("editor-status-badge");
+
+      const btnModeSim = document.getElementById("mode-simulator-btn");
+      const btnModeGame = document.getElementById("mode-game-btn");
+      const elSimView = document.getElementById("simulator-view");
+      const elGameView = document.getElementById("game-view");
+      const elSimControls = document.getElementById("simulator-controls");
+      const elTimelineBar = document.getElementById("timeline-bar");
+
+      const btnRun = document.getElementById("btn-run");
+      const btnPrev = document.getElementById("btn-prev");
+      const btnStep = document.getElementById("btn-step");
+      const btnPlay = document.getElementById("btn-play");
+      const elSpeedSlider = document.getElementById("speed-slider");
+      const elSpeedLabel = document.getElementById("speed-label");
+      const elScrubber = document.getElementById("step-scrubber");
+      const elStepCounter = document.getElementById("step-counter");
+
+      const elLoopSpinner = document.getElementById("loop-spinner");
+      const elPhaseLabel = document.getElementById("phase-label");
+      const elNarrativeText = document.getElementById("narrative-text");
+
+      const elPanelStack = document.getElementById("panel-stack");
+      const elPanelWebApis = document.getElementById("panel-webapis");
+      const elPanelMicro = document.getElementById("panel-microtasks");
+      const elPanelMacro = document.getElementById("panel-macrotasks");
+      const elPanelConsole = document.getElementById("panel-console");
+
+      const elCallStack = document.getElementById("call-stack-list");
+      const elWebApis = document.getElementById("webapi-list");
+      const elMicrotasks = document.getElementById("microtask-list");
+      const elMacrotasks = document.getElementById("macrotask-list");
+      const elConsole = document.getElementById("console-output");
+      const elConsoleCount = document.getElementById("console-count-badge");
+
+      // Game elements
+      const elScorePill = document.getElementById("score-pill");
+      const elScoreValue = document.getElementById("score-value");
+      const elStreakValue = document.getElementById("streak-value");
+      const elRoundsValue = document.getElementById("rounds-value");
+      const elGameTokenCount = document.getElementById("game-token-count");
+      const elPredictionProgress = document.getElementById("prediction-progress");
+      const elPredictionTray = document.getElementById("prediction-tray");
+      const elPoolTray = document.getElementById("pool-tray");
+      const btnShuffle = document.getElementById("btn-shuffle");
+      const btnCheckAnswer = document.getElementById("btn-check-answer");
+      const btnClearPrediction = document.getElementById("btn-clear-prediction");
+      const btnNewRound = document.getElementById("btn-new-round");
+      const btnWatchTrace = document.getElementById("btn-watch-trace");
+      const elGameResult = document.getElementById("game-result");
+      const elResultHeading = document.getElementById("result-heading");
+      const elResultDetail = document.getElementById("result-detail");
+      const elComparisonYours = document.getElementById("comparison-yours");
+      const elComparisonActual = document.getElementById("comparison-actual");
+
+      // App state
+      let mode = "simulator";
+      let steps = [];
+      let currentStepIndex = 0;
+      let playTimer = null;
+      let traceError = null;
+
+      // Game state
+      let actualLogs = [];
+      let poolTokens = [];
+      let predictedTokens = [];
+      let roundChecked = false;
+      let score = 0;
+      let streak = 0;
+      let rounds = 0;
+
+      // ------------------------------------------------------------------
+      // Editor Helpers: Line Numbers, Scroll Sync, Tab Indentation
+      // ------------------------------------------------------------------
+      function updateLineNumbers(activeLine = null) {
+        const lines = elEditor.value.split("\n");
+        const count = Math.max(1, lines.length);
+        const frag = document.createDocumentFragment();
+        for (let i = 1; i <= count; i++) {
+          const div = document.createElement("div");
+          div.className = "line-num" + (activeLine === i ? " active" : "");
+          div.textContent = String(i);
+          frag.appendChild(div);
+        }
+        elLineNumbers.innerHTML = "";
+        elLineNumbers.appendChild(frag);
+        updateActiveLineHighlight(activeLine);
+      }
+
+      function updateActiveLineHighlight(activeLine) {
+        if (!activeLine || mode !== "simulator") {
+          elActiveLineHighlight.classList.remove("visible");
+          return;
+        }
+        const paddingTop = 14;
+        const offsetY = paddingTop + (activeLine - 1) * LINE_HEIGHT_PX - elEditor.scrollTop;
+        elActiveLineHighlight.style.transform = `translateY(${offsetY}px)`;
+        elActiveLineHighlight.classList.add("visible");
+      }
+
+      elEditor.addEventListener("scroll", () => {
+        elLineNumbers.scrollTop = elEditor.scrollTop;
+        const step = steps[currentStepIndex];
+        updateActiveLineHighlight(step ? step.line : null);
+      });
+
+      elEditor.addEventListener("input", () => {
+        stopPlayback();
+        updateLineNumbers(null);
+        elEditorStatus.textContent = "Modified";
+        if (mode === "game") {
+          prepareGameRound();
+        }
+      });
+
+      elEditor.addEventListener("keydown", (e) => {
+        if (e.key === "Tab") {
+          e.preventDefault();
+          const start = elEditor.selectionStart;
+          const end = elEditor.selectionEnd;
+          const val = elEditor.value;
+
+          if (e.shiftKey) {
+            const lineStart = val.lastIndexOf("\n", start - 1) + 1;
+            if (val.slice(lineStart, lineStart + 2) === "  ") {
+              elEditor.value = val.slice(0, lineStart) + val.slice(lineStart + 2);
+              elEditor.selectionStart = Math.max(lineStart, start - 2);
+              elEditor.selectionEnd = Math.max(lineStart, end - 2);
+            }
+          } else {
+            elEditor.value = val.slice(0, start) + "  " + val.slice(end);
+            elEditor.selectionStart = elEditor.selectionEnd = start + 2;
+          }
+          elEditor.dispatchEvent(new Event("input"));
+        }
+      });
+
+      // ------------------------------------------------------------------
+      // Lightweight JS Code Transformer for Deterministic Event Loop Tracing
+      // ------------------------------------------------------------------
+      function formatArg(val) {
+        if (typeof val === "string") return val;
+        if (val === undefined) return "undefined";
+        if (val === null) return "null";
+        if (typeof val === "function") return `[Function ${val.name || "anonymous"}]`;
+        try {
+          return JSON.stringify(val);
+        } catch {
+          return String(val);
+        }
+      }
+
+      function findMatchingBrace(src, openIdx) {
+        let depth = 0;
+        let i = openIdx;
+        while (i < src.length) {
+          const ch = src[i];
+          if (ch === "'" || ch === '"' || ch === "`") {
+            const quote = ch;
+            i++;
+            while (i < src.length) {
+              if (src[i] === "\\") { i += 2; continue; }
+              if (src[i] === quote) { i++; break; }
+              i++;
+            }
+            continue;
+          }
+          if (ch === "/" && src[i + 1] === "/") {
+            while (i < src.length && src[i] !== "\n") i++;
+            continue;
+          }
+          if (ch === "/" && src[i + 1] === "*") {
+            i += 2;
+            while (i < src.length && !(src[i] === "*" && src[i + 1] === "/")) i++;
+            i += 2;
+            continue;
+          }
+          if (ch === "{") depth++;
+          else if (ch === "}") {
+            depth--;
+            if (depth === 0) return i;
+          }
+          i++;
+        }
+        return -1;
+      }
+
+      function countLineNumber(src, idx) {
+        let line = 1;
+        for (let i = 0; i < idx && i < src.length; i++) {
+          if (src[i] === "\n") line++;
+        }
+        return line;
+      }
+
+      /**
+       * Transforms `async function name(params) { body }` and `await expr`
+       * into generator functions run by our deterministic `__elRunAsync` scheduler,
+       * while preserving original line numbers for accurate highlighting.
+       */
+      function transformSource(source) {
+        let code = source;
+
+        // 1. Replace `async function name(...) { ... }` recursively
+        const asyncFnRegex = /\basync\s+function\s+([A-Za-z_$][\w$]*)\s*\(([^)]*)\)\s*\{/;
+        let guard = 0;
+        while (guard++ < 40) {
+          const match = asyncFnRegex.exec(code);
+          if (!match) break;
+          const startIdx = match.index;
+          const fnName = match[1];
+          const params = match[2];
+          const openBraceIdx = startIdx + match[0].length - 1;
+          const closeBraceIdx = findMatchingBrace(code, openBraceIdx);
+          if (closeBraceIdx === -1) break;
+
+          const bodyRaw = code.slice(openBraceIdx + 1, closeBraceIdx);
+          const fnLine = countLineNumber(source, startIdx);
+          const transformedBody = replaceAwait(bodyRaw);
+          const replacement = `function ${fnName}(${params}) { return __elRunAsync(${JSON.stringify(fnName)}, ${fnLine}, function*() {${transformedBody}}); }`;
+          code = code.slice(0, startIdx) + replacement + code.slice(closeBraceIdx + 1);
+        }
+
+        // 2. Replace `async (...) => { ... }` arrow functions
+        const asyncArrowRegex = /\basync\s*\(([^)]*)\)\s*=>\s*\{/;
+        guard = 0;
+        while (guard++ < 40) {
+          const match = asyncArrowRegex.exec(code);
+          if (!match) break;
+          const startIdx = match.index;
+          const params = match[1];
+          const openBraceIdx = startIdx + match[0].length - 1;
+          const closeBraceIdx = findMatchingBrace(code, openBraceIdx);
+          if (closeBraceIdx === -1) break;
+
+          const bodyRaw = code.slice(openBraceIdx + 1, closeBraceIdx);
+          const fnLine = countLineNumber(source, startIdx);
+          const transformedBody = replaceAwait(bodyRaw);
+          const replacement = `(${params}) => __elRunAsync("async arrow", ${fnLine}, function*() {${transformedBody}})`;
+          code = code.slice(0, startIdx) + replacement + code.slice(closeBraceIdx + 1);
+        }
+
+        // 3. Inject line-number tracking on key calls without breaking line offsets
+        code = instrumentCalls(code);
+
+        return code;
+      }
+
+      function replaceAwait(body) {
+        let out = "";
+        let i = 0;
+        while (i < body.length) {
+          const ch = body[i];
+          if (ch === "'" || ch === '"' || ch === "`") {
+            const quote = ch;
+            out += ch;
+            i++;
+            while (i < body.length) {
+              out += body[i];
+              if (body[i] === "\\" && i + 1 < body.length) {
+                i++;
+                out += body[i];
+              } else if (body[i] === quote) {
+                i++;
+                break;
+              }
+              i++;
+            }
+            continue;
+          }
+          if (ch === "/" && body[i + 1] === "/") {
+            while (i < body.length && body[i] !== "\n") {
+              out += body[i++];
+            }
+            continue;
+          }
+          if (ch === "/" && body[i + 1] === "*") {
+            out += "/*";
+            i += 2;
+            while (i < body.length && !(body[i] === "*" && body[i + 1] === "/")) {
+              out += body[i++];
+            }
+            if (i < body.length) { out += "*/"; i += 2; }
+            continue;
+          }
+          if (body.startsWith("await", i)) {
+            const prev = i > 0 ? body[i - 1] : " ";
+            const next = i + 5 < body.length ? body[i + 5] : " ";
+            if (!/[\w$]/.test(prev) && !/[\w$]/.test(next)) {
+              out += "yield";
+              i += 5;
+              continue;
+            }
+          }
+          out += ch;
+          i++;
+        }
+        return out;
+      }
+
+      function instrumentCalls(code) {
+        // Track lines outside strings/comments and wrap console.log / setTimeout / queueMicrotask
+        let out = "";
+        let i = 0;
+        let line = 1;
+        while (i < code.length) {
+          const ch = code[i];
+          if (ch === "\n") {
+            line++;
+            out += ch;
+            i++;
+            continue;
+          }
+          if (ch === "'" || ch === '"' || ch === "`") {
+            const quote = ch;
+            out += ch;
+            i++;
+            while (i < code.length) {
+              if (code[i] === "\n") line++;
+              out += code[i];
+              if (code[i] === "\\" && i + 1 < code.length) {
+                i++;
+                if (code[i] === "\n") line++;
+                out += code[i];
+              } else if (code[i] === quote) {
+                i++;
+                break;
+              }
+              i++;
+            }
+            continue;
+          }
+          if (ch === "/" && code[i + 1] === "/") {
+            while (i < code.length && code[i] !== "\n") out += code[i++];
+            continue;
+          }
+          if (ch === "/" && code[i + 1] === "*") {
+            out += "/*";
+            i += 2;
+            while (i < code.length && !(code[i] === "*" && code[i + 1] === "/")) {
+              if (code[i] === "\n") line++;
+              out += code[i++];
+            }
+            if (i < code.length) { out += "*/"; i += 2; }
+            continue;
+          }
+          if (code.startsWith("console.log(", i) && !/[\w$.]/.test(i > 0 ? code[i - 1] : " ")) {
+            out += `__elLog(${line}, `;
+            i += "console.log(".length;
+            continue;
+          }
+          if (code.startsWith("setTimeout(", i) && !/[\w$.]/.test(i > 0 ? code[i - 1] : " ")) {
+            out += `__elSetTimeout(${line}, `;
+            i += "setTimeout(".length;
+            continue;
+          }
+          if (code.startsWith("queueMicrotask(", i) && !/[\w$.]/.test(i > 0 ? code[i - 1] : " ")) {
+            out += `__elQueueMicrotask(${line}, `;
+            i += "queueMicrotask(".length;
+            continue;
+          }
+          out += ch;
+          i++;
+        }
+        return out;
+      }
+
+      // ------------------------------------------------------------------
+      // Deterministic Event Loop Trace Engine
+      // ------------------------------------------------------------------
+      function generateTrace(source) {
+        const recorded = [];
+        const callStack = [];
+        const webApis = [];
+        const microtasks = [];
+        const macrotasks = [];
+        const consoleLogs = [];
+        let timerSeq = 1;
+        let microSeq = 1;
+
+        function snapshot(explanation, opts = {}) {
+          if (recorded.length >= MAX_STEPS) {
+            throw new Error(`Execution exceeded ${MAX_STEPS} steps (possible infinite loop).`);
+          }
+          recorded.push({
+            explanation,
+            phase: opts.phase || "sync",
+            line: opts.line ?? null,
+            highlightZone: opts.highlightZone || null,
+            callStack: callStack.map((f) => ({ ...f })),
+            webApis: webApis.map((w) => ({ ...w })),
+            microtasks: microtasks.map((m) => ({ label: m.label, kind: m.kind })),
+            macrotasks: macrotasks.map((t) => ({ label: t.label, delay: t.delay })),
+            consoleLogs: consoleLogs.slice(),
+          });
+        }
+
+        function pushStack(label, kind = "sync", line = null) {
+          callStack.push({ label, kind, line });
+        }
+
+        function popStack() {
+          callStack.pop();
+        }
+
+        function enqueueMicrotask(label, kind, fn) {
+          microtasks.push({ id: microSeq++, label, kind, fn });
+        }
+
+        // Deterministic SimPromise tied to our microtaskQueue
+        class SimPromise {
+          constructor(executor) {
+            this._state = "pending";
+            this._value = undefined;
+            this._handlers = [];
+            const resolve = (val) => {
+              if (this._state !== "pending") return;
+              if (val instanceof SimPromise) {
+                val.then(resolve, reject);
+                return;
+              }
+              this._state = "fulfilled";
+              this._value = val;
+              this._flush();
+            };
+            const reject = (err) => {
+              if (this._state !== "pending") return;
+              this._state = "rejected";
+              this._value = err;
+              this._flush();
+            };
+            try {
+              executor(resolve, reject);
+            } catch (err) {
+              reject(err);
+            }
+          }
+
+          _flush() {
+            for (const h of this._handlers) {
+              this._schedule(h);
+            }
+            this._handlers = [];
+          }
+
+          _schedule(h) {
+            const cb = this._state === "fulfilled" ? h.onFulfilled : h.onRejected;
+            const label = h.label || (this._state === "fulfilled" ? "Promise.then()" : "Promise.catch()");
+            const kind = h.kind || "promise";
+            enqueueMicrotask(label, kind, () => {
+              if (typeof cb !== "function") {
+                if (this._state === "fulfilled") h.resolve(this._value);
+                else h.reject(this._value);
+                return;
+              }
+              try {
+                const res = cb(this._value);
+                h.resolve(res);
+              } catch (err) {
+                h.reject(err);
+              }
+            });
+          }
+
+          then(onFulfilled, onRejected, meta) {
+            return new SimPromise((resolve, reject) => {
+              const handler = {
+                onFulfilled,
+                onRejected,
+                resolve,
+                reject,
+                label: meta && meta.label,
+                kind: meta && meta.kind,
+              };
+              if (this._state === "pending") {
+                this._handlers.push(handler);
+              } else {
+                this._schedule(handler);
+              }
+            });
+          }
+
+          catch(onRejected) {
+            return this.then(undefined, onRejected, { label: "Promise.catch()", kind: "promise" });
+          }
+
+          finally(onFinally) {
+            return this.then(
+              (v) => SimPromise.resolve(onFinally()).then(() => v),
+              (e) => SimPromise.resolve(onFinally()).then(() => { throw e; }),
+              { label: "Promise.finally()", kind: "promise" }
+            );
+          }
+
+          static resolve(val) {
+            if (val instanceof SimPromise) return val;
+            return new SimPromise((resolve) => resolve(val));
+          }
+
+          static reject(err) {
+            return new SimPromise((_, reject) => reject(err));
+          }
+
+          static all(arr) {
+            return new SimPromise((resolve, reject) => {
+              const items = Array.from(arr);
+              if (items.length === 0) { resolve([]); return; }
+              const results = new Array(items.length);
+              let remaining = items.length;
+              items.forEach((item, idx) => {
+                SimPromise.resolve(item).then((val) => {
+                  results[idx] = val;
+                  if (--remaining === 0) resolve(results);
+                }, reject);
+              });
+            });
+          }
+        }
+
+        function __elLog(line, ...args) {
+          const text = args.map(formatArg).join(" ");
+          pushStack(`console.log(${args.map((a) => (typeof a === "string" ? `'${a}'` : formatArg(a))).join(", ")})`, "sync", line);
+          consoleLogs.push(text);
+          snapshot(`Logged "${text}" to the Console.`, {
+            phase: callStack.length > 0 && callStack[0].kind === "micro" ? "micro" : callStack.length > 0 && callStack[0].kind === "macro" ? "macro" : "sync",
+            line,
+            highlightZone: "console",
+          });
+          popStack();
+        }
+
+        function __elSetTimeout(line, cb, delay = 0) {
+          const ms = Number.isFinite(Number(delay)) ? Math.max(0, Number(delay)) : 0;
+          const id = timerSeq++;
+          const label = `setTimeout #${id}`;
+          pushStack(`setTimeout(cb, ${ms}ms)`, "sync", line);
+          webApis.push({ id, label, delay: ms });
+          snapshot(`Registered ${label} (${ms}ms) with Web APIs.`, {
+            phase: "sync",
+            line,
+            highlightZone: "webapis",
+          });
+          popStack();
+
+          // Schedule moving from Web APIs to Macrotask Queue
+          macrotasks.push({ id, label: `Timer #${id} callback`, delay: ms, fn: cb, line });
+        }
+
+        function __elQueueMicrotask(line, cb) {
+          pushStack("queueMicrotask(cb)", "sync", line);
+          enqueueMicrotask("queueMicrotask callback", "microtask", cb);
+          snapshot("Queued callback into the Microtask Queue.", {
+            phase: "sync",
+            line,
+            highlightZone: "microtasks",
+          });
+          popStack();
+        }
+
+        function __elRunAsync(name, fnLine, genFn) {
+          const gen = genFn();
+          return new SimPromise((resolve, reject) => {
+            function step(method, arg, resumed) {
+              let result;
+              try {
+                result = gen[method](arg);
+              } catch (err) {
+                popStack();
+                reject(err);
+                return;
+              }
+
+              if (result.done) {
+                snapshot(`Async ${name}() finished and returned.`, {
+                  phase: resumed ? "micro" : "sync",
+                  line: fnLine,
+                  highlightZone: "stack",
+                });
+                popStack();
+                resolve(result.value);
+                return;
+              }
+
+              const awaited = SimPromise.resolve(result.value);
+              popStack();
+              awaited.then(
+                (val) => {
+                  pushStack(`${name}() [resumed]`, "micro", fnLine);
+                  snapshot(`Dequeued microtask: resuming ${name}() after await.`, {
+                    phase: "micro",
+                    line: fnLine,
+                    highlightZone: "stack",
+                  });
+                  step("next", val, true);
+                },
+                (err) => {
+                  pushStack(`${name}() [rejected]`, "micro", fnLine);
+                  step("throw", err, true);
+                },
+                { label: `${name}() [after await]`, kind: "await" }
+              );
+              snapshot(`Hit await inside ${name}(): popped frame and queued continuation as a microtask.`, {
+                phase: resumed ? "micro" : "sync",
+                line: fnLine,
+                highlightZone: "microtasks",
+              });
+            }
+
+            pushStack(`${name}()`, "sync", fnLine);
+            snapshot(`Called async function ${name}(), pushing it onto the Call Stack.`, {
+              phase: "sync",
+              line: fnLine,
+              highlightZone: "stack",
+            });
+            step("next", undefined, false);
+          });
+        }
+
+        const transformed = transformSource(source);
+
+        // Compile safely with our runtime shims
+        const runner = new Function(
+          "__elLog",
+          "__elSetTimeout",
+          "__elQueueMicrotask",
+          "__elRunAsync",
+          "Promise",
+          "console",
+          `"use strict";\n${transformed}`
+        );
+
+        const shimConsole = {
+          log: (...args) => __elLog(null, ...args),
+          info: (...args) => __elLog(null, ...args),
+          warn: (...args) => __elLog(null, ...args),
+          error: (...args) => __elLog(null, ...args),
+        };
+
+        // Step 0: Initial state
+        snapshot("Program ready. Press Step or Play to begin execution.", { phase: "sync" });
+
+        // Push global execution context
+        pushStack("<global>", "sync", 1);
+        snapshot("Created Global Execution Context and pushed <global> onto the Call Stack.", {
+          phase: "sync",
+          line: 1,
+          highlightZone: "stack",
+        });
+
+        // Execute synchronous top-level code
+        runner(__elLog, __elSetTimeout, __elQueueMicrotask, __elRunAsync, SimPromise, shimConsole);
+
+        // Pop global context
+        popStack();
+        snapshot("Synchronous code finished; <global> popped off the Call Stack.", {
+          phase: "sync",
+          highlightZone: "stack",
+        });
+
+        // Move expired Web API timers into Macrotask Queue (sorted by delay, FIFO for ties)
+        macrotasks.sort((a, b) => a.delay - b.delay || a.id - b.id);
+        if (webApis.length > 0) {
+          webApis.length = 0;
+          snapshot("Timer(s) expired in Web APIs and moved to the Macrotask Queue.", {
+            phase: "macro",
+            highlightZone: "macrotasks",
+          });
+        }
+
+        // Event Loop: always drain Microtask Queue before picking the next Macrotask
+        let loopGuard = 0;
+        while (microtasks.length > 0 || macrotasks.length > 0) {
+          if (++loopGuard > MAX_STEPS) {
+            throw new Error("Event loop exceeded maximum iterations.");
+          }
+
+          if (microtasks.length > 0) {
+            const task = microtasks.shift();
+            if (task.kind === "await") {
+              // Async continuation already pushes its own resumed frame inside task.fn()
+              task.fn();
+            } else {
+              pushStack(task.label, "micro", null);
+              snapshot(`Event Loop drained microtask "${task.label}" onto the Call Stack.`, {
+                phase: "micro",
+                highlightZone: "microtasks",
+              });
+              task.fn();
+              popStack();
+              snapshot(`Finished microtask "${task.label}".`, {
+                phase: "micro",
+                highlightZone: "stack",
+              });
+            }
+            continue;
+          }
+
+          if (macrotasks.length > 0) {
+            const task = macrotasks.shift();
+            pushStack(task.label, "macro", task.line);
+            snapshot(`Microtask Queue is empty! Event Loop picked macrotask "${task.label}".`, {
+              phase: "macro",
+              line: task.line,
+              highlightZone: "macrotasks",
+            });
+            if (typeof task.fn === "function") {
+              task.fn();
+            }
+            popStack();
+            snapshot(`Finished macrotask "${task.label}".`, {
+              phase: "macro",
+              highlightZone: "stack",
+            });
+
+            // If a macrotask registered new timers, clear them out of Web APIs too
+            if (webApis.length > 0) {
+              macrotasks.sort((a, b) => a.delay - b.delay || a.id - b.id);
+              webApis.length = 0;
+            }
+          }
+        }
+
+        snapshot(`Execution complete! Final console output: ${consoleLogs.length ? consoleLogs.join(" → ") : "(none)"}`, {
+          phase: "done",
+          highlightZone: "console",
+        });
+
+        return recorded;
+      }
+
+      // ------------------------------------------------------------------
+      // Rendering Simulator State
+      // ------------------------------------------------------------------
+      function clearZoneHighlights() {
+        elPanelStack.classList.remove("zone-highlight-stack");
+        elPanelWebApis.classList.remove("zone-highlight-webapis");
+        elPanelMicro.classList.remove("zone-highlight-microtasks");
+        elPanelMacro.classList.remove("zone-highlight-macrotasks");
+        elPanelConsole.classList.remove("zone-highlight-console");
+      }
+
+      function renderStep(idx) {
+        if (!steps.length) return;
+        currentStepIndex = Math.max(0, Math.min(idx, steps.length - 1));
+        const s = steps[currentStepIndex];
+
+        // Scrubber & buttons
+        elScrubber.max = String(Math.max(0, steps.length - 1));
+        elScrubber.value = String(currentStepIndex);
+        elStepCounter.textContent = `Step ${currentStepIndex} / ${steps.length - 1}`;
+        btnPrev.disabled = currentStepIndex === 0;
+        btnStep.disabled = currentStepIndex >= steps.length - 1;
+
+        // Active line
+        updateLineNumbers(s.line);
+
+        // Narrative & phase
+        const phaseNames = {
+          sync: "Synchronous Execution",
+          micro: "Draining Microtasks",
+          macro: "Running Macrotask",
+          done: "Complete",
+        };
+        elPhaseLabel.className = `phase-label phase-${s.phase}`;
+        elPhaseLabel.textContent = phaseNames[s.phase] || "Idle";
+        elNarrativeText.textContent = s.explanation;
+
+        elLoopSpinner.className = `event-loop-spinner phase-${s.phase}` + (playTimer && s.phase !== "done" ? " spinning" : "");
+
+        // Zone highlight
+        clearZoneHighlights();
+        if (s.highlightZone === "stack") elPanelStack.classList.add("zone-highlight-stack");
+        if (s.highlightZone === "webapis") elPanelWebApis.classList.add("zone-highlight-webapis");
+        if (s.highlightZone === "microtasks") elPanelMicro.classList.add("zone-highlight-microtasks");
+        if (s.highlightZone === "macrotasks") elPanelMacro.classList.add("zone-highlight-macrotasks");
+        if (s.highlightZone === "console") elPanelConsole.classList.add("zone-highlight-console");
+
+        // Call Stack
+        elCallStack.innerHTML = "";
+        if (s.callStack.length === 0) {
+          elCallStack.innerHTML = '<div class="empty-state">Stack is empty</div>';
+        } else {
+          s.callStack.forEach((frame, i) => {
+            const div = document.createElement("div");
+            div.className = "item-card item-stack" + (i === s.callStack.length - 1 ? " top-frame" : "");
+            const nameSpan = document.createElement("span");
+            nameSpan.textContent = frame.label;
+            const metaSpan = document.createElement("span");
+            metaSpan.className = "item-meta";
+            metaSpan.textContent = frame.line ? `L${frame.line}` : frame.kind;
+            div.append(nameSpan, metaSpan);
+            elCallStack.appendChild(div);
+          });
+        }
+
+        // Web APIs
+        elWebApis.innerHTML = "";
+        if (s.webApis.length === 0) {
+          elWebApis.innerHTML = '<div class="empty-state">No active timers</div>';
+        } else {
+          s.webApis.forEach((api) => {
+            const div = document.createElement("div");
+            div.className = "item-card item-webapi";
+            const nameSpan = document.createElement("span");
+            nameSpan.textContent = api.label;
+            const metaSpan = document.createElement("span");
+            metaSpan.className = "item-meta";
+            metaSpan.textContent = `${api.delay}ms`;
+            div.append(nameSpan, metaSpan);
+            elWebApis.appendChild(div);
+          });
+        }
+
+        // Microtask Queue
+        elMicrotasks.innerHTML = "";
+        if (s.microtasks.length === 0) {
+          elMicrotasks.innerHTML = '<div class="empty-state">No pending microtasks</div>';
+        } else {
+          s.microtasks.forEach((task) => {
+            const div = document.createElement("div");
+            div.className = "item-card item-micro";
+            const nameSpan = document.createElement("span");
+            nameSpan.textContent = task.label;
+            const metaSpan = document.createElement("span");
+            metaSpan.className = "item-meta";
+            metaSpan.textContent = task.kind;
+            div.append(nameSpan, metaSpan);
+            elMicrotasks.appendChild(div);
+          });
+        }
+
+        // Macrotask Queue
+        elMacrotasks.innerHTML = "";
+        if (s.macrotasks.length === 0) {
+          elMacrotasks.innerHTML = '<div class="empty-state">No pending macrotasks</div>';
+        } else {
+          s.macrotasks.forEach((task) => {
+            const div = document.createElement("div");
+            div.className = "item-card item-macro";
+            const nameSpan = document.createElement("span");
+            nameSpan.textContent = task.label;
+            const metaSpan = document.createElement("span");
+            metaSpan.className = "item-meta";
+            metaSpan.textContent = `${task.delay}ms`;
+            div.append(nameSpan, metaSpan);
+            elMacrotasks.appendChild(div);
+          });
+        }
+
+        // Console Output
+        elConsole.innerHTML = "";
+        elConsoleCount.textContent = `${s.consoleLogs.length} ${s.consoleLogs.length === 1 ? "log" : "logs"}`;
+        if (s.consoleLogs.length === 0) {
+          elConsole.innerHTML = '<div class="empty-state" style="margin: 0;">Waiting for console.log()...</div>';
+        } else {
+          s.consoleLogs.forEach((log, i) => {
+            const chip = document.createElement("div");
+            chip.className = "log-chip";
+            const idxSpan = document.createElement("span");
+            idxSpan.className = "log-index";
+            idxSpan.textContent = `#${i + 1}`;
+            const valSpan = document.createElement("span");
+            valSpan.textContent = log;
+            chip.append(idxSpan, valSpan);
+            elConsole.appendChild(chip);
+          });
+        }
+      }
+
+      function compileAndTrace() {
+        stopPlayback();
+        traceError = null;
+        elErrorBanner.classList.remove("visible");
+        elErrorBanner.textContent = "";
+
+        try {
+          steps = generateTrace(elEditor.value);
+          elEditorStatus.textContent = `Traced (${steps.length - 1} steps)`;
+          currentStepIndex = 0;
+          if (mode === "simulator") {
+            renderStep(0);
+          }
+          return true;
+        } catch (err) {
+          traceError = err instanceof Error ? err.message : String(err);
+          elErrorBanner.textContent = `Error: ${traceError}`;
+          elErrorBanner.classList.add("visible");
+          elEditorStatus.textContent = "Error";
+          steps = [];
+          return false;
+        }
+      }
+
+      // ------------------------------------------------------------------
+      // Playback Controls
+      // ------------------------------------------------------------------
+      function stopPlayback() {
+        if (playTimer) {
+          clearInterval(playTimer);
+          playTimer = null;
+        }
+        btnPlay.innerHTML = "&#9654; Play";
+        elLoopSpinner.classList.remove("spinning");
+      }
+
+      function startPlayback() {
+        if (!steps.length && !compileAndTrace()) return;
+        if (currentStepIndex >= steps.length - 1) {
+          renderStep(0);
+        }
+        btnPlay.innerHTML = "&#10074;&#10074; Pause";
+        const speed = Number(elSpeedSlider.value) || 1;
+        const intervalMs = Math.round(950 / speed);
+        elLoopSpinner.classList.add("spinning");
+
+        playTimer = setInterval(() => {
+          if (currentStepIndex < steps.length - 1) {
+            renderStep(currentStepIndex + 1);
+          } else {
+            stopPlayback();
+          }
+        }, intervalMs);
+      }
+
+      btnRun.addEventListener("click", () => {
+        compileAndTrace();
+      });
+
+      btnStep.addEventListener("click", () => {
+        stopPlayback();
+        if (!steps.length && !compileAndTrace()) return;
+        if (currentStepIndex < steps.length - 1) {
+          renderStep(currentStepIndex + 1);
+        }
+      });
+
+      btnPrev.addEventListener("click", () => {
+        stopPlayback();
+        if (currentStepIndex > 0) {
+          renderStep(currentStepIndex - 1);
+        }
+      });
+
+      btnPlay.addEventListener("click", () => {
+        if (playTimer) stopPlayback();
+        else startPlayback();
+      });
+
+      elSpeedSlider.addEventListener("input", () => {
+        const speed = Number(elSpeedSlider.value) || 1;
+        elSpeedLabel.textContent = `${speed.toFixed(2).replace(/\.00$/, ".0")}x`;
+        if (playTimer) {
+          stopPlayback();
+          startPlayback();
+        }
+      });
+
+      elScrubber.addEventListener("input", () => {
+        stopPlayback();
+        renderStep(Number(elScrubber.value));
+      });
+
+      // ------------------------------------------------------------------
+      // Predict & Play Mini-Game
+      // ------------------------------------------------------------------
+      function shuffleArray(arr) {
+        const copy = arr.slice();
+        for (let i = copy.length - 1; i > 0; i--) {
+          const j = Math.floor(Math.random() * (i + 1));
+          [copy[i], copy[j]] = [copy[j], copy[i]];
+        }
+        return copy;
+      }
+
+      function prepareGameRound() {
+        const ok = compileAndTrace();
+        roundChecked = false;
+        predictedTokens = [];
+        elGameResult.className = "result-box";
+        btnWatchTrace.classList.add("hidden");
+
+        if (!ok || !steps.length) {
+          actualLogs = [];
+          poolTokens = [];
+          renderGameTrays();
+          return;
+        }
+
+        actualLogs = steps[steps.length - 1].consoleLogs.slice();
+        poolTokens = shuffleArray(actualLogs.map((value, id) => ({ id, value })));
+        // Ensure it's visibly shuffled if there are 2+ unique tokens
+        if (poolTokens.length > 2 && poolTokens.every((t, i) => t.value === actualLogs[i])) {
+          poolTokens.reverse();
+        }
+        renderGameTrays();
+      }
+
+      function renderGameTrays() {
+        elGameTokenCount.textContent = `${actualLogs.length} ${actualLogs.length === 1 ? "log" : "logs"}`;
+        elPredictionProgress.textContent = `${predictedTokens.length} / ${actualLogs.length}`;
+        btnCheckAnswer.disabled = roundChecked || actualLogs.length === 0 || predictedTokens.length !== actualLogs.length;
+
+        // Prediction tray
+        elPredictionTray.innerHTML = "";
+        if (predictedTokens.length === 0) {
+          elPredictionTray.innerHTML = '<div class="empty-state" style="margin: 0;">Click tokens below to build your predicted order...</div>';
+        } else {
+          predictedTokens.forEach((tok, idx) => {
+            const btn = document.createElement("button");
+            btn.type = "button";
+            let cls = "token-btn placed";
+            if (roundChecked) {
+              cls = tok.value === actualLogs[idx] ? "token-btn correct" : "token-btn wrong";
+            }
+            btn.className = cls;
+            btn.innerHTML = `<span class="token-step">#${idx + 1}</span><span></span>`;
+            btn.lastChild.textContent = tok.value;
+            if (!roundChecked) {
+              btn.addEventListener("click", () => {
+                predictedTokens.splice(idx, 1);
+                poolTokens.push(tok);
+                renderGameTrays();
+              });
+            }
+            elPredictionTray.appendChild(btn);
+          });
+        }
+
+        // Pool tray
+        elPoolTray.innerHTML = "";
+        if (poolTokens.length === 0) {
+          elPoolTray.innerHTML = actualLogs.length === 0
+            ? '<div class="empty-state" style="margin: 0;">Add console.log() calls in the editor to play!</div>'
+            : '<div class="empty-state" style="margin: 0;">All tokens placed — click Check Answer!</div>';
+        } else {
+          poolTokens.forEach((tok, idx) => {
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "token-btn";
+            btn.textContent = tok.value;
+            btn.disabled = roundChecked;
+            btn.addEventListener("click", () => {
+              poolTokens.splice(idx, 1);
+              predictedTokens.push(tok);
+              renderGameTrays();
+            });
+            elPoolTray.appendChild(btn);
+          });
+        }
+      }
+
+      btnShuffle.addEventListener("click", () => {
+        if (roundChecked) return;
+        poolTokens = shuffleArray(poolTokens);
+        renderGameTrays();
+      });
+
+      btnClearPrediction.addEventListener("click", () => {
+        if (roundChecked) return;
+        poolTokens = shuffleArray(poolTokens.concat(predictedTokens));
+        predictedTokens = [];
+        renderGameTrays();
+      });
+
+      btnNewRound.addEventListener("click", () => {
+        prepareGameRound();
+      });
+
+      btnCheckAnswer.addEventListener("click", () => {
+        if (roundChecked || predictedTokens.length !== actualLogs.length) return;
+        roundChecked = true;
+        rounds++;
+
+        const isCorrect = predictedTokens.every((t, i) => t.value === actualLogs[i]);
+        if (isCorrect) {
+          score += 10;
+          streak++;
+          elGameResult.className = "result-box visible win";
+          elResultHeading.textContent = "Spot on! +10 points";
+          elResultDetail.textContent = "You nailed the exact Event Loop execution order (sync → microtasks → macrotasks).";
+        } else {
+          streak = 0;
+          elGameResult.className = "result-box visible lose";
+          elResultHeading.textContent = "Not quite — check the order below";
+          elResultDetail.textContent = "Remember: all synchronous code runs first, then the entire Microtask Queue drains before the next Macrotask.";
+        }
+
+        elScoreValue.textContent = String(score);
+        elStreakValue.textContent = String(streak);
+        elRoundsValue.textContent = String(rounds);
+
+        elComparisonYours.innerHTML = '<span class="comparison-label">Yours:</span>';
+        predictedTokens.forEach((t, i) => {
+          const span = document.createElement("span");
+          span.className = "log-chip";
+          if (t.value !== actualLogs[i]) {
+            span.style.background = "var(--accent-danger-bg)";
+            span.style.borderColor = "var(--accent-danger-border)";
+            span.style.color = "#fecdd3";
+          }
+          span.textContent = t.value;
+          elComparisonYours.appendChild(span);
+        });
+
+        elComparisonActual.innerHTML = '<span class="comparison-label">Actual:</span>';
+        actualLogs.forEach((val) => {
+          const span = document.createElement("span");
+          span.className = "log-chip";
+          span.textContent = val;
+          elComparisonActual.appendChild(span);
+        });
+
+        btnWatchTrace.classList.remove("hidden");
+        renderGameTrays();
+      });
+
+      btnWatchTrace.addEventListener("click", () => {
+        setMode("simulator");
+        renderStep(0);
+        startPlayback();
+      });
+
+      // ------------------------------------------------------------------
+      // Mode Switching
+      // ------------------------------------------------------------------
+      function setMode(nextMode) {
+        mode = nextMode;
+        stopPlayback();
+
+        const isSim = mode === "simulator";
+        btnModeSim.classList.toggle("active", isSim);
+        btnModeSim.setAttribute("aria-selected", String(isSim));
+        btnModeGame.classList.toggle("active", !isSim);
+        btnModeGame.setAttribute("aria-selected", String(!isSim));
+
+        elSimView.classList.toggle("hidden", !isSim);
+        elSimControls.classList.toggle("hidden", !isSim);
+        elTimelineBar.classList.toggle("hidden", !isSim);
+        elGameView.classList.toggle("hidden", isSim);
+        elScorePill.classList.toggle("visible", !isSim);
+
+        if (isSim) {
+          compileAndTrace();
+        } else {
+          updateLineNumbers(null);
+          prepareGameRound();
+        }
+      }
+
+      btnModeSim.addEventListener("click", () => setMode("simulator"));
+      btnModeGame.addEventListener("click", () => setMode("game"));
+
+      // ------------------------------------------------------------------
+      // Initial Boot
+      // ------------------------------------------------------------------
+      elEditor.value = DEFAULT_CODE;
+      updateLineNumbers(null);
+      compileAndTrace();
+    })();
+  </script>
+</body>
+</html>

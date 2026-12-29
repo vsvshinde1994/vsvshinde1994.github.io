@@ -38,6 +38,7 @@ let cachedRaw: string | null = null;
 let cachedParsed: PortfolioData | null = null;
 
 function readDraftSnapshot(): PortfolioData | null {
+  /* v8 ignore next -- client-only snapshot; SSR uses getServerSnapshot */
   if (typeof window === "undefined") return null;
   try {
     const raw = window.localStorage.getItem(RUNTIME_DRAFT_STORAGE_KEY);
@@ -60,6 +61,7 @@ function readDraftSnapshot(): PortfolioData | null {
 }
 
 function writeDraft(next: PortfolioData | null) {
+  /* v8 ignore next -- client-only mutator */
   if (typeof window === "undefined") return;
   try {
     if (next === null) {
