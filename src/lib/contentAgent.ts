@@ -680,3 +680,146 @@ export function getAgentApiBaseUrl(): string {
   const configured = process.env.NEXT_PUBLIC_AGENT_API_URL?.trim();
   return configured ? configured.replace(/\/+$/, "") : "";
 }
+
+export interface DiffLine {
+  kind: "ctx" | "add" | "del" | "gap";
+  text: string;
+}
+
+export interface CompactDiffResult {
+  lines: DiffLine[];
+  added: number;
+  removed: number;
+  truncated: boolean;
+}
+
+/**
+ * Computes a compact unified diff for reviewing proposed code edits in the Agent UI.
+ * Trims shared prefix/suffix first so large files with small edits diff instantaneously.
+ */
+export function computeCompactLineDiff(
+  original: string,
+  updated: string,
+  contextLines = 2,
+): CompactDiffResult {
+  const oldLines = original ? original.replace(/\r\n/g, "\n").split("\n") : [];
+  const newLines = updated ? updated.replace(/\r\n/g, "\n").split("\n") : [];
+
+  let start = 0;
+  while (
+    start < oldLines.length &&
+    start < newLines.length &&
+    oldLines[start] === newLines[start]
+  ) {
+    start++;
+  }
+
+  let oldEnd = oldLines.length;
+  let newEnd = newLines.length;
+  while (
+    oldEnd > start &&
+    newEnd > start &&
+    oldLines[oldEnd - 1] === newLines[newEnd - 1]
+  ) {
+    oldEnd--;
+    newEnd--;
+  }
+
+  const midOld = oldLines.slice(start, oldEnd);
+  const midNew = newLines.slice(start, newEnd);
+
+  if (midOld.length === 0 && midNew.length === 0) {
+    return { lines: [], added: 0, removed: 0, truncated: false };
+  }
+
+  // Fallback for very large changed regions so rendering stays responsive
+  if (midOld.length * midNew.length > 160_000) {
+    return {
+      lines: [
+        ...midOld.slice(0, 60).map((text) => ({ kind: "del" as const, text })),
+        ...midNew.slice(0, 60).map((text) => ({ kind: "add" as const, text })),
+      ],
+      added: midNew.length,
+      removed: midOld.length,
+      truncated: midOld.length > 60 || midNew.length > 60,
+    };
+  }
+
+  const rows = midOld.length;
+  const cols = midNew.length;
+  const dp: number[][] = Array.from({ length: rows + 1 }, () =>
+    new Array<number>(cols + 1).fill(0),
+  );
+  for (let i = rows - 1; i >= 0; i--) {
+    for (let j = cols - 1; j >= 0; j--) {
+      dp[i][j] =
+        midOld[i] === midNew[j]
+          ? dp[i + 1][j + 1] + 1
+          : Math.max(dp[i + 1][j], dp[i][j + 1]);
+    }
+  }
+
+  const midDiff: DiffLine[] = [];
+  let added = 0;
+  let removed = 0;
+  let i = 0;
+  let j = 0;
+  while (i < rows && j < cols) {
+    if (midOld[i] === midNew[j]) {
+      midDiff.push({ kind: "ctx", text: midOld[i] });
+      i++;
+      j++;
+    } else if (dp[i + 1][j] >= dp[i][j + 1]) {
+      midDiff.push({ kind: "del", text: midOld[i] });
+      removed++;
+      i++;
+    } else {
+      midDiff.push({ kind: "add", text: midNew[j] });
+      added++;
+      j++;
+    }
+  }
+  while (i < rows) {
+    midDiff.push({ kind: "del", text: midOld[i++] });
+    removed++;
+  }
+  while (j < cols) {
+    midDiff.push({ kind: "add", text: midNew[j++] });
+    added++;
+  }
+
+  const prefixCtx = oldLines
+    .slice(Math.max(0, start - contextLines), start)
+    .map((text) => ({ kind: "ctx" as const, text }));
+  const suffixCtx = oldLines
+    .slice(oldEnd, Math.min(oldLines.length, oldEnd + contextLines))
+    .map((text) => ({ kind: "ctx" as const, text }));
+
+  const combined = [...prefixCtx, ...midDiff, ...suffixCtx];
+  const keep = new Array<boolean>(combined.length).fill(false);
+  for (let idx = 0; idx < combined.length; idx++) {
+    if (combined[idx].kind !== "ctx") {
+      for (
+        let k = Math.max(0, idx - contextLines);
+        k <= Math.min(combined.length - 1, idx + contextLines);
+        k++
+      ) {
+        keep[k] = true;
+      }
+    }
+  }
+
+  const lines: DiffLine[] = [];
+  let inGap = false;
+  for (let idx = 0; idx < combined.length; idx++) {
+    if (keep[idx]) {
+      lines.push(combined[idx]);
+      inGap = false;
+    } else if (!inGap && lines.length > 0) {
+      lines.push({ kind: "gap", text: "…" });
+      inGap = true;
+    }
+  }
+
+  return { lines, added, removed, truncated: false };
+}

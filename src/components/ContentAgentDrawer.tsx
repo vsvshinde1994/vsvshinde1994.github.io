@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import type { PortfolioData } from "@/data/portfolio";
 import {
+  computeCompactLineDiff,
   getAgentApiBaseUrl,
   validatePortfolio,
   type PortfolioPatch,
@@ -77,6 +78,111 @@ interface AuthSessionState {
   authenticated: boolean;
   login: string | null;
   oauthConfigured: boolean;
+}
+
+interface PrPreviewState {
+  prNumber: number;
+  state: "pending" | "ready" | "error" | "missing";
+  previewUrl: string | null;
+  inspectorUrl: string | null;
+  description: string | null;
+}
+
+function CodeFilePreview({ file }: { file: CodeFileEdit }) {
+  const [viewMode, setViewMode] = useState<"diff" | "full">("diff");
+  const diff = useMemo(
+    () => computeCompactLineDiff(file.originalContent, file.updatedContent),
+    [file.originalContent, file.updatedContent],
+  );
+  const origLines = file.originalContent
+    ? file.originalContent.split("\n").length
+    : 0;
+  const nextLines = file.updatedContent.split("\n").length;
+
+  return (
+    <details
+      open
+      className="rounded-xl border border-[var(--border)] bg-[var(--code-bg)]"
+    >
+      <summary className="flex cursor-pointer items-center justify-between gap-2 px-3 py-2 font-mono text-[11px] text-[var(--code-fg)]">
+        <span className="truncate">{file.path}</span>
+        <span className="flex shrink-0 items-center gap-2 text-[10px]">
+          {file.exists ? (
+            <>
+              <span className="text-[var(--emerald)]">+{diff.added}</span>
+              <span className="text-rose-400">-{diff.removed}</span>
+            </>
+          ) : (
+            <span className="text-[var(--cyan)]">new ({nextLines} lines)</span>
+          )}
+        </span>
+      </summary>
+      <div className="flex items-center justify-between gap-2 border-t border-white/10 px-3 py-1.5 font-mono text-[10px] text-[var(--fg-subtle)]">
+        <span>
+          {file.exists ? `${origLines} → ${nextLines} lines` : `${nextLines} lines`}
+          {viewMode === "diff" && diff.truncated ? " (large diff truncated)" : ""}
+        </span>
+        <div className="inline-flex rounded-md border border-white/10 p-0.5">
+          <button
+            type="button"
+            onClick={() => setViewMode("diff")}
+            className={`cursor-pointer rounded px-2 py-0.5 ${
+              viewMode === "diff"
+                ? "bg-white/15 text-[var(--code-fg)]"
+                : "text-[var(--fg-subtle)] hover:text-[var(--code-fg)]"
+            }`}
+          >
+            Diff
+          </button>
+          <button
+            type="button"
+            onClick={() => setViewMode("full")}
+            className={`cursor-pointer rounded px-2 py-0.5 ${
+              viewMode === "full"
+                ? "bg-white/15 text-[var(--code-fg)]"
+                : "text-[var(--fg-subtle)] hover:text-[var(--code-fg)]"
+            }`}
+          >
+            Full file
+          </button>
+        </div>
+      </div>
+      {viewMode === "diff" ? (
+        <pre className="max-h-64 overflow-auto border-t border-white/10 py-2 font-mono text-[10.5px] leading-relaxed">
+          {diff.lines.length === 0 ? (
+            <div className="px-3 text-[var(--fg-subtle)]">No line changes detected.</div>
+          ) : (
+            diff.lines.map((line, idx) => (
+              <div
+                key={`${line.kind}-${idx}`}
+                className={`whitespace-pre px-3 ${
+                  line.kind === "add"
+                    ? "bg-emerald-500/15 text-emerald-300"
+                    : line.kind === "del"
+                      ? "bg-rose-500/15 text-rose-300"
+                      : line.kind === "gap"
+                        ? "py-0.5 text-[var(--fg-subtle)]"
+                        : "text-[var(--code-fg)]/80"
+                }`}
+              >
+                {line.kind === "add"
+                  ? `+ ${line.text}`
+                  : line.kind === "del"
+                    ? `- ${line.text}`
+                    : line.kind === "gap"
+                      ? line.text
+                      : `  ${line.text}`}
+              </div>
+            ))
+          )}
+        </pre>
+      ) : (
+        <pre className="max-h-64 overflow-auto border-t border-white/10 p-3 font-mono text-[10.5px] text-[var(--code-fg)]">
+          <code>{file.updatedContent}</code>
+        </pre>
+      )}
+    </details>
+  );
 }
 
 const UNIFIED_EXAMPLE_PROMPTS = [
@@ -163,6 +269,8 @@ export function ContentAgentPanel({
     branch: string;
     filesChanged?: string[];
   } | null>(null);
+  const [prPreview, setPrPreview] = useState<PrPreviewState | null>(null);
+  const [isCheckingPreview, setIsCheckingPreview] = useState(false);
   const [mergeResult, setMergeResult] = useState<MergeDeployState | null>(null);
 
   const apiBase = getAgentApiBaseUrl();
@@ -281,9 +389,77 @@ export function ContentAgentPanel({
     setIsListening(true);
   }
 
+  const fetchPrPreview = useCallback(
+    async (prNumber: number): Promise<PrPreviewState | null> => {
+      const headers: Record<string, string> = {};
+      if (passphrase.trim()) {
+        headers["x-agent-passphrase"] = passphrase.trim();
+      }
+      const res = await fetch(
+        `${apiBase}/api/content-agent/pr-preview?prNumber=${encodeURIComponent(
+          String(prNumber),
+        )}`,
+        {
+          credentials: "include",
+          headers,
+          cache: "no-store",
+        },
+      );
+      if (!res.ok) return null;
+      return (await res.json().catch(() => null)) as PrPreviewState | null;
+    },
+    [apiBase, passphrase],
+  );
+
+  useEffect(() => {
+    const activePrNumber = prResult?.prNumber;
+    if (!activePrNumber) return;
+
+    let cancelled = false;
+    let attempts = 0;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+
+    const poll = async () => {
+      if (cancelled) return;
+      attempts += 1;
+      try {
+        const data = await fetchPrPreview(activePrNumber);
+        if (cancelled) return;
+        if (data) {
+          setPrPreview(data);
+          if (data.state === "ready" && data.previewUrl) return;
+          if (data.state === "error") return;
+        }
+      } catch {
+        // Retry transiently while Vercel initializes the preview deployment
+      }
+      if (!cancelled && attempts < 24) {
+        timer = setTimeout(() => void poll(), 5000);
+      }
+    };
+
+    timer = setTimeout(() => void poll(), 2500);
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
+  }, [prResult?.prNumber, fetchPrPreview]);
+
+  async function handleRefreshPreview() {
+    if (!prResult) return;
+    setIsCheckingPreview(true);
+    try {
+      const data = await fetchPrPreview(prResult.prNumber);
+      if (data) setPrPreview(data);
+    } finally {
+      setIsCheckingPreview(false);
+    }
+  }
+
   async function runBackendPropose() {
     setError(null);
     setPrResult(null);
+    setPrPreview(null);
     setMergeResult(null);
     setConfirmMergePr(false);
     setPreviewApplied(false);
@@ -389,6 +565,7 @@ export function ContentAgentPanel({
     if (!codeProposal) return;
     setError(null);
     setPrResult(null);
+    setPrPreview(null);
     setMergeResult(null);
     setConfirmMergePr(false);
 
@@ -465,6 +642,7 @@ export function ContentAgentPanel({
     if (!proposedPatch) return;
     setError(null);
     setPrResult(null);
+    setPrPreview(null);
     setMergeResult(null);
     setConfirmMergePr(false);
 
@@ -821,29 +999,9 @@ export function ContentAgentPanel({
             </div>
 
             <div className="space-y-2">
-              {codeProposal.files.map((file) => {
-                const origLines = file.originalContent
-                  ? file.originalContent.split("\n").length
-                  : 0;
-                const nextLines = file.updatedContent.split("\n").length;
-                const delta = nextLines - origLines;
-                return (
-                  <details
-                    key={file.path}
-                    className="rounded-xl border border-[var(--border)] bg-[var(--code-bg)]"
-                  >
-                    <summary className="flex cursor-pointer items-center justify-between gap-2 px-3 py-2 font-mono text-[11px] text-[var(--code-fg)]">
-                      <span className="truncate">{file.path}</span>
-                      <span className="shrink-0 text-[10px] text-[var(--cyan)]">
-                        {file.exists ? `${origLines} → ${nextLines} lines (${delta >= 0 ? `+${delta}` : delta})` : `new (${nextLines} lines)`}
-                      </span>
-                    </summary>
-                    <pre className="max-h-60 overflow-auto border-t border-white/10 p-3 font-mono text-[10.5px] text-[var(--code-fg)]">
-                      <code>{file.updatedContent}</code>
-                    </pre>
-                  </details>
-                );
-              })}
+              {codeProposal.files.map((file) => (
+                <CodeFilePreview key={file.path} file={file} />
+              ))}
             </div>
 
             <div className="flex flex-wrap items-center gap-2.5 pt-1">
@@ -902,6 +1060,23 @@ export function ContentAgentPanel({
               >
                 {isApplyingPr ? "Opening PR…" : "Approve & Open PR"}
               </button>
+
+              {previewApplied && (
+                <>
+                  <Link
+                    href="/"
+                    className="rounded-xl border border-[var(--emerald)]/40 bg-[var(--emerald-soft)] px-3.5 py-2 text-xs font-semibold text-[var(--emerald)] hover:opacity-90"
+                  >
+                    View Live Site ↗
+                  </Link>
+                  <Link
+                    href="/cv"
+                    className="rounded-xl border border-[var(--border)] bg-[var(--bg-subtle)] px-3.5 py-2 text-xs font-medium text-[var(--fg-muted)] hover:border-[var(--border-strong)] hover:text-[var(--fg)]"
+                  >
+                    Preview CV ↗
+                  </Link>
+                </>
+              )}
             </div>
           </div>
         )}
@@ -931,6 +1106,79 @@ export function ContentAgentPanel({
               >
                 {prResult.prUrl}
               </a>
+            </div>
+
+            {/* Live Vercel Preview Deployment Bar */}
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--border)] bg-[var(--bg)]/60 px-3 py-2">
+              {prPreview?.state === "ready" && prPreview.previewUrl ? (
+                <div className="flex flex-wrap items-center gap-2">
+                  <a
+                    href={prPreview.previewUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--cyan)] px-3 py-1.5 text-xs font-bold text-[#041d24] hover:opacity-90"
+                  >
+                    Preview Applied Changes ↗
+                  </a>
+                  {prPreview.inspectorUrl && (
+                    <a
+                      href={prPreview.inspectorUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="font-mono text-[10.5px] text-[var(--fg-muted)] hover:text-[var(--fg)] hover:underline"
+                    >
+                      Build details
+                    </a>
+                  )}
+                </div>
+              ) : prPreview?.state === "error" ? (
+                <div className="flex flex-wrap items-center gap-2 text-rose-300">
+                  <span className="font-mono text-[11px]">
+                    Vercel preview build failed
+                  </span>
+                  {prPreview.inspectorUrl && (
+                    <a
+                      href={prPreview.inspectorUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="font-mono text-[10.5px] text-[var(--cyan)] hover:underline"
+                    >
+                      View logs ↗
+                    </a>
+                  )}
+                </div>
+              ) : (
+                <div className="flex flex-wrap items-center gap-2 text-[var(--fg-muted)]">
+                  <span
+                    className="h-2 w-2 animate-pulse rounded-full bg-[var(--cyan)]"
+                    aria-hidden="true"
+                  />
+                  <span className="font-mono text-[11px]">
+                    {prPreview?.state === "missing"
+                      ? "Waiting for Vercel preview deployment…"
+                      : "Building Vercel preview…"}
+                  </span>
+                  {prPreview?.inspectorUrl && (
+                    <a
+                      href={prPreview.inspectorUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="font-mono text-[10.5px] text-[var(--cyan)] hover:underline"
+                    >
+                      Inspect ↗
+                    </a>
+                  )}
+                </div>
+              )}
+
+              <button
+                type="button"
+                onClick={() => void handleRefreshPreview()}
+                disabled={isCheckingPreview}
+                className="cursor-pointer rounded-md border border-[var(--border)] px-2 py-1 font-mono text-[10px] text-[var(--fg-muted)] hover:text-[var(--fg)] disabled:opacity-50"
+              >
+                {isCheckingPreview ? "Checking…" : "Refresh"}
+              </button>
             </div>
 
             {!mergeResult?.deployTriggered && (
@@ -1099,20 +1347,28 @@ export function ContentAgentPanel({
         </div>
 
         {isDraftActive && (
-          <div className="flex items-center justify-between gap-3 rounded-xl border border-[var(--amber)]/35 bg-[var(--amber-soft)] px-3.5 py-2.5 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-[var(--amber)]/35 bg-[var(--amber-soft)] px-3.5 py-2.5 text-xs">
             <span className="text-[var(--amber)]">
-              You are viewing a local runtime draft stored in your browser.
+              Local runtime draft active in your browser.
             </span>
-            <button
-              type="button"
-              onClick={() => {
-                discardDraft();
-                setPreviewApplied(false);
-              }}
-              className="shrink-0 cursor-pointer rounded-lg border border-rose-500/40 px-2.5 py-1 font-semibold text-rose-300 hover:bg-rose-500/10"
-            >
-              Reset to Repo Data
-            </button>
+            <div className="flex items-center gap-2">
+              <Link
+                href="/"
+                className="shrink-0 rounded-lg border border-[var(--emerald)]/40 bg-[var(--emerald-soft)] px-2.5 py-1 font-semibold text-[var(--emerald)] hover:opacity-90"
+              >
+                View Live Site ↗
+              </Link>
+              <button
+                type="button"
+                onClick={() => {
+                  discardDraft();
+                  setPreviewApplied(false);
+                }}
+                className="shrink-0 cursor-pointer rounded-lg border border-rose-500/40 px-2.5 py-1 font-semibold text-rose-300 hover:bg-rose-500/10"
+              >
+                Reset
+              </button>
+            </div>
           </div>
         )}
       </div>
