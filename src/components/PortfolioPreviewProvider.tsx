@@ -4,6 +4,7 @@ import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useState,
   useSyncExternalStore,
   type ReactNode,
@@ -95,6 +96,21 @@ function subscribeDraft(onStoreChange: () => void) {
   };
 }
 
+const DRAFT_API_KEY_NAME = "default";
+
+function getDraftApiUrl(): string {
+  return (process.env.NEXT_PUBLIC_DRAFT_API_URL ?? "").replace(/\/+$/, "");
+}
+
+function getDraftApiHeaders(): Record<string, string> {
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  const apiKey = process.env.NEXT_PUBLIC_DRAFT_API_KEY?.trim();
+  if (apiKey) {
+    headers["x-api-key"] = apiKey;
+  }
+  return headers;
+}
+
 export function PortfolioPreviewProvider({ children }: { children: ReactNode }) {
   const draft = useSyncExternalStore(
     subscribeDraft,
@@ -103,12 +119,52 @@ export function PortfolioPreviewProvider({ children }: { children: ReactNode }) 
   );
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
 
+  useEffect(() => {
+    const baseUrl = getDraftApiUrl();
+    if (!baseUrl) return;
+    let cancelled = false;
+    fetch(`${baseUrl}/api/drafts/${DRAFT_API_KEY_NAME}`, {
+      headers: getDraftApiHeaders(),
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: unknown) => {
+        if (cancelled || !data || typeof data !== "object") return;
+        const portfolio = (data as { portfolio?: unknown }).portfolio;
+        if (portfolio && typeof portfolio === "object" && "profile" in portfolio) {
+          writeDraft(portfolio as PortfolioData);
+        }
+      })
+      .catch(() => {
+        // Express draft server unavailable; keep localStorage draft
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   const applyDraft = useCallback((next: PortfolioData) => {
     writeDraft(next);
+    const baseUrl = getDraftApiUrl();
+    if (!baseUrl) return;
+    fetch(`${baseUrl}/api/drafts/${DRAFT_API_KEY_NAME}`, {
+      method: "PUT",
+      headers: getDraftApiHeaders(),
+      body: JSON.stringify({ portfolio: next }),
+    }).catch(() => {
+      // Keep localStorage draft when Express server is unreachable
+    });
   }, []);
 
   const discardDraft = useCallback(() => {
     writeDraft(null);
+    const baseUrl = getDraftApiUrl();
+    if (!baseUrl) return;
+    fetch(`${baseUrl}/api/drafts/${DRAFT_API_KEY_NAME}`, {
+      method: "DELETE",
+      headers: getDraftApiHeaders(),
+    }).catch(() => {
+      // Keep localStorage cleared when Express server is unreachable
+    });
   }, []);
 
   const openDrawer = useCallback(() => setIsDrawerOpen(true), []);
