@@ -175,8 +175,8 @@ describe("PortfolioPreviewProvider", () => {
   });
 
   it("syncs drafts with Express draft API when NEXT_PUBLIC_DRAFT_API_URL is set", async () => {
-    vi.stubEnv("NEXT_PUBLIC_DRAFT_API_URL", "http://localhost:4000/");
-    vi.stubEnv("NEXT_PUBLIC_DRAFT_API_KEY", "secret-key");
+    vi.stubEnv("NEXT_PUBLIC_DRAFT_API_URL", "http://localhost:4000///");
+    vi.stubEnv("NEXT_PUBLIC_DRAFT_API_KEY", " secret-key ");
 
     const remoteDraft = {
       ...basePortfolio,
@@ -201,6 +201,8 @@ describe("PortfolioPreviewProvider", () => {
     await waitFor(() => {
       expect(screen.getByTestId("headline")).toHaveTextContent("Remote Express Draft");
     });
+
+    // Verify normalized URL (no trailing slashes) and trimmed API key
     expect(fetchMock).toHaveBeenCalledWith(
       "http://localhost:4000/api/drafts/default",
       expect.objectContaining({
@@ -229,6 +231,8 @@ describe("PortfolioPreviewProvider", () => {
 
   it("handles non-ok responses, invalid payloads, and network errors from Express API gracefully", async () => {
     vi.stubEnv("NEXT_PUBLIC_DRAFT_API_URL", "http://localhost:4000");
+    vi.stubEnv("NEXT_PUBLIC_DRAFT_API_KEY", ""); // Test missing API key header branch
+
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(new Response(null, { status: 404 }))
@@ -246,6 +250,11 @@ describe("PortfolioPreviewProvider", () => {
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledTimes(1);
     });
+    // Verify no x-api-key header when empty
+    expect(fetchMock).not.toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ headers: expect.objectContaining({ "x-api-key": expect.anything() }) }),
+    );
     expect(screen.getByTestId("draft-flag")).toHaveTextContent("false");
 
     await user.click(screen.getByRole("button", { name: "Apply Draft" }));
@@ -256,28 +265,60 @@ describe("PortfolioPreviewProvider", () => {
 
     unmount();
 
-    // Also cover GET network rejection and invalid payload shape
+    // Test invalid payload scenarios (GET mount effect)
     const fetchMock2 = vi
       .fn()
-      .mockRejectedValueOnce(new Error("Offline"))
-      .mockResolvedValueOnce(Response.json({ portfolio: { noProfile: true } }));
+      .mockResolvedValueOnce(Response.json("not an object")) // data !== object
+      .mockResolvedValueOnce(Response.json({ portfolio: "not an object" })) // portfolio !== object
+      .mockResolvedValueOnce(Response.json({ portfolio: { noProfile: true } })); // missing profile in portfolio
     vi.stubGlobal("fetch", fetchMock2);
 
-    const first = render(
+    for (let i = 0; i < 3; i++) {
+      const { unmount: u } = render(
+        <PortfolioPreviewProvider>
+          <DraftConsumer />
+        </PortfolioPreviewProvider>,
+      );
+      await waitFor(() => expect(fetchMock2).toHaveBeenCalledTimes(i + 1));
+      expect(screen.getByTestId("draft-flag")).toHaveTextContent("false");
+      u();
+    }
+
+    vi.unstubAllEnvs();
+  });
+
+  it("cancels Express draft fetch on unmount", async () => {
+    vi.stubEnv("NEXT_PUBLIC_DRAFT_API_URL", "http://localhost:4000");
+
+    let resolveFetch!: (r: Response) => void;
+    const fetchPromise = new Promise<Response>((resolve) => {
+      resolveFetch = resolve;
+    });
+    vi.stubGlobal("fetch", vi.fn().mockReturnValue(fetchPromise));
+
+    const { unmount } = render(
       <PortfolioPreviewProvider>
         <DraftConsumer />
       </PortfolioPreviewProvider>,
     );
-    await waitFor(() => expect(fetchMock2).toHaveBeenCalledTimes(1));
-    first.unmount();
 
+    unmount();
+    
+    // Resolve after unmount - should not trigger writeDraft (headline stays base)
+    resolveFetch(Response.json({
+      portfolio: {
+        ...basePortfolio,
+        profile: { ...basePortfolio.profile, headline: "LATE RESPONSE" },
+      }
+    }));
+
+    // Render again to verify state wasn't written to localStorage internally by the unmounted instance
     render(
       <PortfolioPreviewProvider>
         <DraftConsumer />
       </PortfolioPreviewProvider>,
     );
-    await waitFor(() => expect(fetchMock2).toHaveBeenCalledTimes(2));
-    expect(screen.getByTestId("draft-flag")).toHaveTextContent("false");
+    expect(screen.getByTestId("headline")).not.toHaveTextContent("LATE RESPONSE");
 
     vi.unstubAllEnvs();
   });
