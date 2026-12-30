@@ -173,4 +173,112 @@ describe("PortfolioPreviewProvider", () => {
     await user.click(screen.getByRole("button", { name: "Hide Drawer" }));
     expect(screen.getByTestId("draft-flag")).toHaveTextContent("false");
   });
+
+  it("syncs drafts with Express draft API when NEXT_PUBLIC_DRAFT_API_URL is set", async () => {
+    vi.stubEnv("NEXT_PUBLIC_DRAFT_API_URL", "http://localhost:4000/");
+    vi.stubEnv("NEXT_PUBLIC_DRAFT_API_KEY", "secret-key");
+
+    const remoteDraft = {
+      ...basePortfolio,
+      profile: { ...basePortfolio.profile, headline: "Remote Express Draft" },
+    };
+
+    const fetchMock = vi.fn().mockImplementation((_url: string, init?: RequestInit) => {
+      if (init?.method === "PUT" || init?.method === "DELETE") {
+        return Promise.resolve(Response.json({ ok: true }));
+      }
+      return Promise.resolve(Response.json({ key: "default", portfolio: remoteDraft }));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const user = userEvent.setup();
+    render(
+      <PortfolioPreviewProvider>
+        <DraftConsumer />
+      </PortfolioPreviewProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("headline")).toHaveTextContent("Remote Express Draft");
+    });
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://localhost:4000/api/drafts/default",
+      expect.objectContaining({
+        headers: expect.objectContaining({ "x-api-key": "secret-key" }),
+      }),
+    );
+
+    await user.click(screen.getByRole("button", { name: "Apply Draft" }));
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "http://localhost:4000/api/drafts/default",
+        expect.objectContaining({ method: "PUT" }),
+      );
+    });
+
+    await user.click(screen.getByRole("button", { name: "Clear Draft" }));
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "http://localhost:4000/api/drafts/default",
+        expect.objectContaining({ method: "DELETE" }),
+      );
+    });
+
+    vi.unstubAllEnvs();
+  });
+
+  it("handles non-ok responses, invalid payloads, and network errors from Express API gracefully", async () => {
+    vi.stubEnv("NEXT_PUBLIC_DRAFT_API_URL", "http://localhost:4000");
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(null, { status: 404 }))
+      .mockRejectedValueOnce(new Error("Network down"))
+      .mockRejectedValueOnce(new Error("Network down"));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const user = userEvent.setup();
+    const { unmount } = render(
+      <PortfolioPreviewProvider>
+        <DraftConsumer />
+      </PortfolioPreviewProvider>,
+    );
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+    expect(screen.getByTestId("draft-flag")).toHaveTextContent("false");
+
+    await user.click(screen.getByRole("button", { name: "Apply Draft" }));
+    expect(screen.getByTestId("headline")).toHaveTextContent("Draft Headline");
+
+    await user.click(screen.getByRole("button", { name: "Clear Draft" }));
+    expect(screen.getByTestId("draft-flag")).toHaveTextContent("false");
+
+    unmount();
+
+    // Also cover GET network rejection and invalid payload shape
+    const fetchMock2 = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("Offline"))
+      .mockResolvedValueOnce(Response.json({ portfolio: { noProfile: true } }));
+    vi.stubGlobal("fetch", fetchMock2);
+
+    const first = render(
+      <PortfolioPreviewProvider>
+        <DraftConsumer />
+      </PortfolioPreviewProvider>,
+    );
+    await waitFor(() => expect(fetchMock2).toHaveBeenCalledTimes(1));
+    first.unmount();
+
+    render(
+      <PortfolioPreviewProvider>
+        <DraftConsumer />
+      </PortfolioPreviewProvider>,
+    );
+    await waitFor(() => expect(fetchMock2).toHaveBeenCalledTimes(2));
+    expect(screen.getByTestId("draft-flag")).toHaveTextContent("false");
+
+    vi.unstubAllEnvs();
+  });
 });
