@@ -1,7 +1,15 @@
+import { timingSafeEqual } from "node:crypto";
 import { Router, type Request, type Response, type NextFunction } from "express";
 import { z } from "zod";
 import { env } from "../config/env";
 import { Draft } from "../models/Draft";
+
+const draftKeySchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(64)
+  .regex(/^[a-zA-Z0-9_-]+$/, "Invalid draft key format");
 
 const saveDraftSchema = z.object({
   portfolio: z
@@ -14,17 +22,35 @@ const saveDraftSchema = z.object({
 
 function requireApiKey(req: Request, res: Response, next: NextFunction): void {
   if (!env.draftApiKey) {
+    if (process.env.NODE_ENV === "production") {
+      res.status(503).json({ error: "Server misconfiguration: DRAFT_API_KEY is required" });
+      return;
+    }
     next();
     return;
   }
 
-  const provided = req.header("x-api-key");
-  if (provided !== env.draftApiKey) {
+  const provided = req.header("x-api-key") ?? "";
+  const providedBuf = Buffer.from(provided);
+  const expectedBuf = Buffer.from(env.draftApiKey);
+  if (
+    providedBuf.length !== expectedBuf.length ||
+    !timingSafeEqual(providedBuf, expectedBuf)
+  ) {
     res.status(401).json({ error: "Unauthorized: invalid or missing API key" });
     return;
   }
 
   next();
+}
+
+function parseDraftKey(rawKey: unknown, res: Response): string | null {
+  const parsed = draftKeySchema.safeParse(rawKey);
+  if (!parsed.success) {
+    res.status(400).json({ error: "Invalid draft key" });
+    return null;
+  }
+  return parsed.data;
 }
 
 export const draftRoutes = Router();
@@ -33,7 +59,8 @@ draftRoutes.use(requireApiKey);
 
 draftRoutes.get("/:key", async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const key = String(req.params.key).trim();
+    const key = parseDraftKey(req.params.key, res);
+    if (!key) return;
     const draft = await Draft.findOne({ key }).lean();
 
     if (!draft) {
@@ -54,7 +81,8 @@ draftRoutes.get("/:key", async (req: Request, res: Response, next: NextFunction)
 
 draftRoutes.put("/:key", async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const key = String(req.params.key).trim();
+    const key = parseDraftKey(req.params.key, res);
+    if (!key) return;
     const parsed = saveDraftSchema.safeParse(req.body);
 
     if (!parsed.success) {
@@ -89,7 +117,8 @@ draftRoutes.put("/:key", async (req: Request, res: Response, next: NextFunction)
 
 draftRoutes.delete("/:key", async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const key = String(req.params.key).trim();
+    const key = parseDraftKey(req.params.key, res);
+    if (!key) return;
     const deleted = await Draft.findOneAndDelete({ key }).lean();
 
     if (!deleted) {
