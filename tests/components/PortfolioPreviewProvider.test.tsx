@@ -260,17 +260,23 @@ describe("PortfolioPreviewProvider", () => {
     await user.click(screen.getByRole("button", { name: "Apply Draft" }));
     expect(screen.getByTestId("headline")).toHaveTextContent("Draft Headline");
 
-    await user.click(screen.getByRole("button", { name: "Clear Draft" }));
+    await user.click(screen.getByRole(
+      "button", {
+        name: "Clear Draft",
+      }
+    ));
     expect(screen.getByTestId("draft-flag")).toHaveTextContent("false");
 
     unmount();
 
-    // Test invalid payload scenarios (GET mount effect)
+    // Test invalid payload scenarios (GET mount effect) and PUT/DELETE catch error branches when Express server is unreachable
+    vi.stubEnv("NEXT_PUBLIC_DRAFT_API_URL", "http://localhost:4000");
     const fetchMock2 = vi
       .fn()
       .mockResolvedValueOnce(Response.json("not an object")) // data !== object
       .mockResolvedValueOnce(Response.json({ portfolio: "not an object" })) // portfolio !== object
-      .mockResolvedValueOnce(Response.json({ portfolio: { noProfile: true } })); // missing profile in portfolio
+      .mockResolvedValueOnce(Response.json({ portfolio: { noProfile: true } })) // missing profile in portfolio
+      .mockRejectedValue(new Error("Server down for mutations")); // PUT/DELETE catch branch
     vi.stubGlobal("fetch", fetchMock2);
 
     for (let i = 0; i < 3; i++) {
@@ -283,6 +289,19 @@ describe("PortfolioPreviewProvider", () => {
       expect(screen.getByTestId("draft-flag")).toHaveTextContent("false");
       u();
     }
+
+    // Test applyDraft and discardDraft catch blocks when PUT/DELETE fetches reject
+    const { unmount: uMutate } = render(
+      <PortfolioPreviewProvider>
+        <DraftConsumer />
+      </PortfolioPreviewProvider>,
+    );
+    await waitFor(() => expect(fetchMock2).toHaveBeenCalled());
+    await user.click(screen.getByRole("button", { name: "Apply Draft" }));
+    expect(screen.getByTestId("draft-flag")).toHaveTextContent("true");
+    await user.click(screen.getByRole("button", { name: "Clear Draft" }));
+    expect(screen.getByTestId("draft-flag")).toHaveTextContent("false");
+    uMutate();
 
     vi.unstubAllEnvs();
   });
